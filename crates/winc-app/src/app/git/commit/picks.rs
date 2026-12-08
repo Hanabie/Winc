@@ -354,9 +354,9 @@ fn rebuild_picked(
 }
 
 impl CommitState {
-    /// 冲突沿用默认勾选，其余文件默认仅勾选 Active 更改列表中的文件。
+    /// 仅保留冲突文件默认勾选，所有更改列表中的文件默认均不勾选，由用户手动勾选。
     pub(super) fn picked(&self, entry: &Entry) -> bool {
-        let default = self.changelist_active(self.changelist_group(entry)) || entry.conflicted();
+        let default = entry.conflicted();
         self.picks.picked(entry, default)
     }
 

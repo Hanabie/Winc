@@ -240,13 +240,15 @@ fn changelist_lifecycle_survives_staging_and_reopening() {
     let main = root.join("src/main.rs");
     assert_group_files(&app, group, &[&new]);
     assert_group_files(&app, CommitGroup::Changes, &[&main]);
-    assert_eq!(checkbox(&app, group), Some(true));
+    assert_eq!(checkbox(&app, group), None);
     assert_eq!(checkbox(&app, CommitGroup::Changes), None);
 
     group_menu(&mut app, group, task);
     app.run_menu_command(MenuCommand::ChangelistEdit(task));
     submit_list(&mut app, "Renamed", "Task draft", false);
     assert_eq!(list_id(&metadata(&root), "Renamed"), Some(task));
+    assert_eq!(app.git.commit.message.text(), "");
+    check_group(&mut app, group);
     assert_eq!(app.git.commit.message.text(), "Task draft");
 
     let saved = std::fs::read(root.join(METADATA)).unwrap();
@@ -266,11 +268,14 @@ fn changelist_lifecycle_survives_staging_and_reopening() {
     let mut app = open_git_app(&root);
     app.run_action(Action::ShowCommit);
     assert_group_files(&app, group, &[&new]);
+    assert_eq!(checkbox(&app, group), None);
+    assert_eq!(app.git.commit.message.text(), "");
+    check_group(&mut app, group);
     assert_eq!(app.git.commit.message.text(), "Task draft");
     group_menu(&mut app, CommitGroup::Changes, default);
     app.run_menu_command(MenuCommand::ChangelistActive(default));
-    assert_eq!(checkbox(&app, group), None);
-    assert_eq!(checkbox(&app, CommitGroup::Changes), Some(true));
+    assert_eq!(checkbox(&app, group), Some(true));
+    assert_eq!(checkbox(&app, CommitGroup::Changes), None);
     group_menu(&mut app, group, task);
     app.run_menu_command(MenuCommand::ChangelistActive(task));
     group_menu(&mut app, group, task);
@@ -315,9 +320,9 @@ fn changelist_multi_move_tri_state_and_selective_commit() {
     let group = CommitGroup::Changelist(task);
     assert_group_files(&app, group, &[&main, &new]);
     assert_group_files(&app, CommitGroup::Untracked, &[&left]);
-    assert_eq!(checkbox(&app, group), Some(true));
+    assert_eq!(checkbox(&app, group), None);
 
-    // 移动会保留选区，先点选另一行，再单独取消一个文件的勾选。
+    // 移动会保留选区，先点选另一行，再单独勾选一个文件验证三态切换。
     let target = file_target(&app, &left, false);
     let at = row_at(&mut app, target);
     click(&mut app, at);
@@ -358,9 +363,10 @@ fn changelist_multi_move_tri_state_and_selective_commit() {
     assert_eq!(Some(active(&data)), list_id(&data, "Changes"));
     assert_eq!(data.get("paths").unwrap().as_object().unwrap().len(), 1);
 
-    // 下次可同时提交默认列表的改动和手动勾选的非 Active 列表。
+    // 下次可同时提交手动勾选的默认列表改动与非 Active 列表。
     std::fs::write(&main, "// follow-up\n").unwrap();
     app.git_refresh();
+    check_group(&mut app, CommitGroup::Changes);
     check_group(&mut app, CommitGroup::Changelist(next));
     app.git.commit.message.set_text("Commit across lists");
     app.git_commit();
@@ -423,7 +429,7 @@ fn changelist_conflicts_are_listed_first_and_reassigned_after_resolution() {
     app.git_refresh();
     assert!(!rendered_groups(&mut app).contains(&CommitGroup::Conflicts));
     assert_group_files(&app, group, &[&main]);
-    assert_eq!(checkbox(&app, group), Some(true));
+    assert_eq!(checkbox(&app, group), None);
     let _ = std::fs::remove_dir_all(&root);
 }
 
