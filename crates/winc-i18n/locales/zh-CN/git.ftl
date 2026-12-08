@@ -716,6 +716,19 @@ git-change-popup-more-lines = 另有 { $count } 行未显示
 
 ## 提交视图的文件列表
 
+git-changelist-new-menu = 新建更改列表…
+git-changelist-new-title = 新建更改列表
+git-changelist-edit-menu = 编辑更改列表…
+git-changelist-edit-title = 编辑更改列表
+git-changelist-set-active = 设为活动更改列表
+git-changelist-delete = 删除更改列表
+git-changelist-move = 移动到另一个更改列表
+git-changelist-active-title = { $name }（活动）
+git-changelist-comment = 备注
+git-changelist-optional = 可选
+git-changelist-invalid = changelists.json 格式无效
+git-changelist-storage-error = 无法读取或保存更改列表：{ $error }
+
 git-commit-group-changes = 更改
 git-commit-group-staged = 暂存的更改
 git-commit-group-conflicts = 冲突

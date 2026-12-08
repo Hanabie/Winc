@@ -718,11 +718,10 @@ impl App {
         let Some(status) = self.git.status.as_ref() else {
             return;
         };
-        let staging = self.git.commit.staging();
         let paths: Vec<PathBuf> = status
             .entries
             .iter()
-            .filter(|e| group.holds(e, staging))
+            .filter(|e| self.git.commit.group_holds(group, e))
             .map(|e| e.path.clone())
             .collect();
         if !paths.is_empty() {
@@ -975,6 +974,9 @@ impl App {
                         self.git.commit.message.set_caret(message.len(), false);
                     }
                 }
+                Outcome::ChangelistCommitted(root, paths) => {
+                    self.changelist_committed(&root, &paths)
+                }
                 Outcome::Committed(result, message, root) => {
                     // 提交的时候已经换到了别的仓库：只说一声结果，不推送（会推到现在这个仓库）、
                     // 也不动现在这个仓库的提交视图（换的时候已经清过，见 `reset_commit_view`）。
@@ -1154,7 +1156,11 @@ impl App {
         // 界面上已经按做完的结果显示了。
         self.git.commit.other_stage_queue = old.other_stage_queue;
         self.git.commit.other_stage_running = old.other_stage_running;
-        self.git.commit.collapsed = old.collapsed;
+        self.git.commit.collapsed = old
+            .collapsed
+            .into_iter()
+            .filter(|group| !matches!(group, CommitGroup::Changelist(_)))
+            .collect();
         self.git.commit.drafts = old.drafts;
         self.git.commit.generating = old.generating.carried();
         // 保留底部各组的展开状态和高度、卡片和「上一次提交」的显示比例：切换仓库后从原状态过渡。

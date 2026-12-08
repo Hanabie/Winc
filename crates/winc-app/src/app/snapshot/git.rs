@@ -383,6 +383,11 @@ fn build_repo(dir: &Path) -> bool {
     if !git(&["commit", "-q", "-m", "first"]) {
         return false;
     }
+    // 将应用元数据从样例仓库的改动列表里排除，独立的更改列表测试仍直接检查磁盘上的文件。
+    let exclude = dir.join(".git/info/exclude");
+    let mut ignored = std::fs::read_to_string(&exclude).unwrap_or_default();
+    ignored.push_str("\n/.winc/changelists.json\n");
+    std::fs::write(exclude, ignored).unwrap();
     std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
     std::fs::write(dir.join("src/new.rs"), "\n").unwrap();
     true

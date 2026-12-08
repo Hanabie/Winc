@@ -17,7 +17,7 @@ use super::branch::{local_name, split_upstream};
 pub(crate) use super::commit::PushSource;
 use super::commit::{PUSH_PREVIEW, PushIntent};
 use super::log::short;
-use super::question::QuestionView;
+use super::question::{QuestionInput, QuestionView};
 use super::rebase::RebaseForm;
 use super::worktree::NameTarget;
 use crate::app::animation::{CONFIRM_MOTION, Clock};
@@ -51,6 +51,12 @@ pub(crate) enum FormKind {
     LogPath,
     /// 手动添加仓库：输入仓库中一个目录的路径，绝对路径或相对于打开的目录。
     AddRepository,
+    /// 新建或编辑更改列表；新建时可同时移动选中的文件。
+    Changelist {
+        root: PathBuf,
+        editing: Option<u32>,
+        paths: Vec<PathBuf>,
+    },
     /// 为指定的最近目录或项目设置别名。
     RenameGroup(PathBuf),
     /// 交互式变基。
@@ -116,6 +122,33 @@ impl FormKind {
             FormKind::LogPath => Some(QuestionView::log_path()),
             FormKind::AddRepository => Some(QuestionView::add_repository()),
             FormKind::RenameGroup(_) => Some(QuestionView::rename_group()),
+            FormKind::Changelist { editing, .. } => Some(QuestionView {
+                title: if editing.is_some() {
+                    t!("git-changelist-edit-title")
+                } else {
+                    t!("git-changelist-new-title")
+                }
+                .to_owned(),
+                message: None,
+                message_lines: 0,
+                values: Vec::new(),
+                inputs: vec![
+                    QuestionInput {
+                        label: t!("common-dialog-name"),
+                        placeholder: "",
+                    },
+                    QuestionInput {
+                        label: t!("git-changelist-comment"),
+                        placeholder: t!("git-changelist-optional"),
+                    },
+                ],
+                confirm: if editing.is_some() {
+                    t!("common-save")
+                } else {
+                    t!("git-form-create")
+                },
+                remember: t!("git-changelist-set-active"),
+            }),
             FormKind::Worktree
             | FormKind::Branch { .. }
             | FormKind::Clone(_)
@@ -435,7 +468,8 @@ impl App {
                 view.message_lines,
                 view.values.len(),
                 view.inputs.len(),
-                self.question_remembers(),
+                self.question_remembers()
+                    || matches!(kind, FormKind::Changelist { editing: None, .. }),
             ),
             Some(FormKind::Branch { .. }) => {
                 DialogLayout::compute(window, false, &[DialogPart::Checkout])
@@ -498,6 +532,17 @@ impl App {
                     dir: None,
                 }
             }
+            FormKind::Changelist { root, editing, .. } => FormPlan {
+                confirm: if editing.is_some() {
+                    t!("common-save")
+                } else {
+                    t!("git-form-create")
+                },
+                enabled: self.git.root.as_ref() == Some(root)
+                    && self.changelists_editable()
+                    && !dialog.name.text().trim().is_empty(),
+                ..FormPlan::default()
+            },
             FormKind::RenameGroup(_) => FormPlan {
                 problem: None,
                 problem_in: None,
@@ -742,6 +787,22 @@ impl App {
             }
             return;
         }
+        if let FormKind::Changelist {
+            root,
+            editing,
+            paths,
+        } = dialog.kind.clone()
+        {
+            self.submit_changelist_form(
+                &root,
+                editing,
+                &paths,
+                dialog.name.text().trim().to_owned(),
+                dialog.second.text().trim().to_owned(),
+                dialog.checkout,
+            );
+            return;
+        }
         // 须在发起操作前记录编号：没有窗口时（测试中）后台操作会同步完成。
         let next = self.git.branch.started + 1;
         let kind = dialog.kind.clone();
@@ -766,7 +827,8 @@ impl App {
             | FormKind::CompareRevision { .. }
             | FormKind::RenameGroup(_)
             | FormKind::LogPath
-            | FormKind::AddRepository => {}
+            | FormKind::AddRepository
+            | FormKind::Changelist { .. } => {}
             FormKind::Clone(_) => self.submit_clone(),
             FormKind::Transfer(form) => {
                 let remote = dialog.base.clone().unwrap_or_else(|| form.remote.clone());

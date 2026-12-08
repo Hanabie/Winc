@@ -84,6 +84,7 @@ fn right_clicking_a_changed_file_offers_diff_open_and_rollback() {
             MenuCommand::CopyPath,
             MenuCommand::CopyRelativePath,
             MenuCommand::CopyFileName,
+            MenuCommand::ChangelistNewForFiles,
         ]
     );
     app.run_menu_command(MenuCommand::CopyFileName);

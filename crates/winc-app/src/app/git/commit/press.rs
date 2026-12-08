@@ -165,6 +165,7 @@ impl App {
             // 其余目标由 [`Self::press_commit`] 交给别的函数。
             _ => {}
         }
+        self.fill_changelist_comment();
         self.request_redraw();
     }
 
@@ -182,8 +183,10 @@ impl App {
                     return;
                 };
                 let on = self.git.commit.group_state(status, group) != Some(true);
-                let staging = self.git.commit.staging();
-                let held = status.entries.iter().filter(|e| group.holds(e, staging));
+                let held = status
+                    .entries
+                    .iter()
+                    .filter(|e| self.git.commit.group_holds(group, e));
                 let paths: Vec<PathBuf> = held.map(|e| e.path.clone()).collect();
                 self.set_commit_checked(&paths, on);
             }

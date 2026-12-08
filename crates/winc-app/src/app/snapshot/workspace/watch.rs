@@ -503,7 +503,7 @@ fn large_files_save_in_the_background_and_skip_their_own_write() {
 
 /// 在 `dir` 中初始化仓库，成功时返回 `true`；本机无法运行 `git` 时跳过测试（CI 上必须能运行）。
 fn git_init(dir: &Path) -> bool {
-    let initialized = std::process::Command::new("git")
+    let initialized = std::process::Command::new(git_program())
         .args(["init", "-q"])
         .arg(dir)
         .output()
@@ -523,6 +523,7 @@ fn git_watch_app(name: &str) -> Option<(App, PathBuf)> {
         return None;
     }
     let mut app = app_with(&dir, false);
+    app.config.git_path = Some(git_program().to_string_lossy().into_owned());
     app.settings_toggle(Setting::GitModule);
     assert!(app.git.status.is_some(), "{:?}", app.git.problem);
     let root = app.editor.root().unwrap().to_path_buf();
@@ -533,6 +534,7 @@ fn git_watch_app(name: &str) -> Option<(App, PathBuf)> {
 fn plain_folder_app(name: &str) -> (App, PathBuf) {
     let dir = sample_folder(name);
     let mut app = app_with(&dir, false);
+    app.config.git_path = Some(git_program().to_string_lossy().into_owned());
     app.settings_toggle(Setting::GitModule);
     let root = app.editor.root().unwrap().to_path_buf();
     assert!(app.git.root.is_none());

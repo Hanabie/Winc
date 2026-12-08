@@ -952,7 +952,9 @@ impl App {
             self.git.ignored_paths = status.ignored.iter().cloned().collect();
             self.git.status = Some(status);
             self.git.generation += 1;
+            self.sync_changelists();
             self.carry_checks_in();
+            self.fill_changelist_comment();
         }
         self.retarget_logs();
         // 不再位于仓库中时提交视图不可用，切换回文件树；焦点位于提交视图时同样移出，
@@ -1226,6 +1228,7 @@ impl App {
                     }
                     let rows = self.commit_shown().then(|| self.commit_rows());
                     let old = self.git.status.replace(status);
+                    self.sync_changelists();
                     self.git_count_lines();
                     self.carry_checks_in();
                     self.begin_commit_shift(old, rows);
@@ -1308,6 +1311,7 @@ impl App {
                 self.refresh_combined();
                 self.sync_index_texts();
                 self.prefill_merge_message();
+                self.fill_changelist_comment();
             }
             // 改动全部提交后，提交卡片随之收起。
             self.settle_commit_focus();

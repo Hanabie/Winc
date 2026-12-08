@@ -897,6 +897,19 @@ git-change-popup-more-lines = { $count ->
 
 ## Commit view file list
 
+git-changelist-new-menu = New Changelist…
+git-changelist-new-title = New Changelist
+git-changelist-edit-menu = Edit Changelist…
+git-changelist-edit-title = Edit Changelist
+git-changelist-set-active = Set as Active Changelist
+git-changelist-delete = Delete Changelist
+git-changelist-move = Move to Another Changelist
+git-changelist-active-title = { $name } (Active)
+git-changelist-comment = Comment
+git-changelist-optional = Optional
+git-changelist-invalid = Invalid changelists.json
+git-changelist-storage-error = Could not read or save changelists: { $error }
+
 git-commit-group-changes = Changes
 git-commit-group-staged = Staged Changes
 git-commit-group-conflicts = Conflicts

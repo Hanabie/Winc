@@ -175,6 +175,8 @@ impl App {
             MenuTarget::HistoryCommit(oid)
         } else if let Some(root) = self.commit_repository_target(x, y) {
             MenuTarget::Repository(root)
+        } else if let Some(id) = self.changelist_context_target(x, y) {
+            MenuTarget::Changelist(id)
         } else if let Some(path) = self.commit_context_target(x, y) {
             MenuTarget::CommitFile(path)
         } else if self.in_commit_overflow(x, y) {
@@ -832,7 +834,9 @@ impl App {
             }
             MenuTarget::CommitFile(_) if self.commit_multi_selected() => {
                 let any_exists = (self.commit_selection().iter()).any(|path| self.may_exist(path));
-                commit_selection_menu(any_exists)
+                let mut menu = commit_selection_menu(any_exists);
+                menu.extend(self.changelist_move_menu(&self.commit_selection()));
+                menu
             }
             MenuTarget::CommitFile(path) => {
                 // 更改列表中有未跟踪的目录，目录也可以在文件管理器中显示。
@@ -852,8 +856,10 @@ impl App {
                 if let Some(at) = at {
                     menu.splice(at..at, stage);
                 }
+                menu.extend(self.changelist_move_menu(std::slice::from_ref(path)));
                 menu
             }
+            MenuTarget::Changelist(id) => self.changelist_group_menu(*id),
             MenuTarget::Repository(root) => repository_menu(self.relative_path(root).is_some()),
             MenuTarget::SearchResult(path, m) => {
                 let g = &self.panels.global;
@@ -1027,7 +1033,9 @@ impl App {
             | MenuTarget::LogCommits(_) => Context::Editor,
             MenuTarget::Terminal(..) | MenuTarget::TerminalTab(_) => Context::Terminal,
             MenuTarget::SearchResult(..) => Context::Panel,
-            MenuTarget::CommitFile(_) | MenuTarget::Repository(_) => Context::Changes,
+            MenuTarget::CommitFile(_) | MenuTarget::Changelist(_) | MenuTarget::Repository(_) => {
+                Context::Changes
+            }
             _ => Context::Other,
         };
         // 状态栏的菜单行为类似弹出式按钮：系统菜单把当前选中的项显示在被点击的位置上（可以超出

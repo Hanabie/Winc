@@ -114,15 +114,25 @@ pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Opti
             draw_sections(app, frame, parts.list, block);
             draw_other_rows(app, frame, parts.list, block, &mut hits);
         }
-        (Some(status), _) if !status.entries.is_empty() => {
+        (Some(status), _) if !status.entries.is_empty() || !app.git.commit.staging() => {
             draw_list(app, frame, &parts, status, &mut hits);
+            if status.entries.is_empty() && app.commit_other_rows().is_empty() {
+                let top = parts.list.y + app.commit_block_len() as f32 * COMMIT_ROW;
+                let list = Rect::new(
+                    parts.list.x,
+                    top,
+                    parts.list.w,
+                    (parts.list.bottom() - top).max(0.0),
+                );
+                draw_empty(app, frame, list, &mut hits);
+            }
         }
         // 当前仓库没有更改而其他仓库有内容可列：不画空状态，列出其他仓库。
         (Some(_), _) if !app.commit_other_rows().is_empty() => {
             draw_sections(app, frame, parts.list, 0.0);
             draw_other_rows(app, frame, parts.list, 0.0, &mut hits);
         }
-        (Some(_), _) => draw_empty(app, frame, &parts, &mut hits),
+        (Some(_), _) => draw_empty(app, frame, parts.list, &mut hits),
         // 没有可用的 `git` 时原因里已经写明处理办法，刷新不能解决。
         (None, Some(problem)) if app.git.missing => draw_note(app, frame, &parts, problem, true),
         (None, Some(problem)) => {
@@ -192,14 +202,8 @@ const STASH_APPLY_PAD: f32 = 6.0;
 /// 挤在一行里折断）；有事可做时最下面是一个强调色的按钮（推送、拉取、同步或发布），只写动作。
 ///
 /// 正在获取、拉取、推送时按钮灰掉，进度在分支行右端的同步控件上。
-fn draw_empty(
-    app: &App,
-    frame: &mut Frame<'_>,
-    parts: &CommitParts,
-    hits: &mut Vec<(Rect, CommitTarget)>,
-) {
+fn draw_empty(app: &App, frame: &mut Frame<'_>, list: Rect, hits: &mut Vec<(Rect, CommitTarget)>) {
     let p = &*app.palette;
-    let list = parts.list;
     let (label, detail, upstream) = next_step(app);
     let bottom = draw_empty_state(
         app,
@@ -523,9 +527,9 @@ fn draw_shift(
     let mut ignored = Vec::new();
     match (shift.rows.is_empty(), rows.is_empty()) {
         (true, false) => frame.with_opacity(1.0 - t, |frame| {
-            draw_empty(app, frame, parts, &mut ignored);
+            draw_empty(app, frame, parts.list, &mut ignored);
         }),
-        (false, true) => frame.with_opacity(t, |frame| draw_empty(app, frame, parts, hits)),
+        (false, true) => frame.with_opacity(t, |frame| draw_empty(app, frame, parts.list, hits)),
         _ => {}
     }
 

@@ -23,6 +23,8 @@ mod editor;
 #[cfg(unix)]
 mod git;
 mod git_blame_preview;
+#[path = "git/commit/changelist.rs"]
+mod git_changelist;
 mod git_layout;
 mod git_repository_log;
 mod input;
@@ -375,6 +377,21 @@ fn pixel(app: &App, (x, y): (f32, f32)) -> u32 {
 fn near(px: u32, c: Color) -> bool {
     let ch = |shift: u32, v: f32| ((px >> shift) & 0xff).abs_diff((v * 255.0).round() as u32);
     ch(16, c.r) <= 2 && ch(8, c.g) <= 2 && ch(0, c.b) <= 2
+}
+
+/// Git 测试使用测试进程找到的程序；应用测试用的格式化环境有独立的 `PATH`。
+fn git_program() -> &'static Path {
+    static GIT: LazyLock<PathBuf> = LazyLock::new(|| {
+        let program = if cfg!(windows) { "git.exe" } else { "git" };
+        std::env::var_os("PATH")
+            .and_then(|path| {
+                std::env::split_paths(&path)
+                    .map(|dir| dir.join(program))
+                    .find(|path| path.is_file())
+            })
+            .unwrap_or_else(|| PathBuf::from(program))
+    });
+    &GIT
 }
 
 /// 直接删除 `path`（文件或目录），不移入废纸篓，避免测试在用户的废纸篓中留下内容。

@@ -87,6 +87,26 @@ impl App {
         }
     }
 
+    /// 更改列表标题有自己的菜单，包括空列表的标题。
+    pub(super) fn changelist_context_target(&mut self, x: f32, y: f32) -> Option<u32> {
+        if !self.panels.sidebar.visible
+            || self.panels.sidebar.view != SidebarView::Commit
+            || self.git.commit.hits_generation != self.git.generation
+        {
+            return None;
+        }
+        let group = match hit(&self.hits.commit, x, y)? {
+            CommitTarget::Group(group)
+            | CommitTarget::GroupCheck(group)
+            | CommitTarget::GroupRevert(group) => group,
+            _ => return None,
+        };
+        let id = self.changelist_context_group(group)?;
+        let _ = self.commit_context_target(x, y);
+        self.focus = Focus::CommitList;
+        Some(id)
+    }
+
     /// 右键点在提交视图改动列表里的一个文件上：选中它（不打开预览），返回它的路径。
     ///
     /// 点击目录或组标题时选中其下的各个文件，返回第一个文件的路径。
@@ -119,7 +139,7 @@ impl App {
                     .as_ref()?
                     .entries
                     .iter()
-                    .filter(|e| group.holds(e, self.git.commit.staging()))
+                    .filter(|e| self.git.commit.group_holds(group, e))
                     .map(|e| e.path.clone())
                     .collect();
                 let first = files.first()?.clone();

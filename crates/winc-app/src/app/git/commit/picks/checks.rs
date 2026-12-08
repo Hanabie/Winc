@@ -9,9 +9,9 @@ use super::*;
 /// [`CommitRows::members_state`]），漏加时显示的勾选与实际的不一致。
 #[derive(Debug, Default)]
 pub(crate) struct Checks {
-    /// 取消勾选的已跟踪文件；其余已跟踪的文件都勾着。
+    /// 用户明确取消勾选的文件。
     excluded: HashSet<PathBuf>,
-    /// 勾上的未跟踪文件；其余未跟踪的文件都不勾。
+    /// 用户明确勾上的文件。
     included: HashSet<PathBuf>,
     /// 勾上的文件里取消勾选的各处改动：这些文件只提交其余的改动。
     skipped: HashMap<PathBuf, Vec<Skip>>,
@@ -29,13 +29,22 @@ impl Checks {
         self.version += 1;
     }
 
-    /// 文件 `entry` 是否勾上：已跟踪的文件默认勾上，未跟踪的文件勾上后才算。
-    pub(in crate::app::git) fn picked(&self, entry: &Entry) -> bool {
-        if entry.untracked() {
-            self.included.contains(&entry.path)
-        } else {
-            !self.excluded.contains(&entry.path)
+    /// 用户的手动勾选优先，未操作过的文件按所在组的默认值显示。
+    pub(in crate::app::git) fn picked(&self, entry: &Entry, default: bool) -> bool {
+        self.included.contains(&entry.path) || (default && !self.excluded.contains(&entry.path))
+    }
+
+    /// 状态消失的文件不沿用旧勾选；下次再次修改时按当时的所在组决定。
+    pub(in crate::app::git) fn retain(&mut self, status: &Status) {
+        if status.truncated
+            || (self.included.is_empty() && self.excluded.is_empty() && self.skipped.is_empty())
+        {
+            return;
         }
+        let paths: HashSet<&Path> = status.entries.iter().map(|e| e.path.as_path()).collect();
+        self.excluded.retain(|p| paths.contains(p.as_path()));
+        self.included.retain(|p| paths.contains(p.as_path()));
+        self.skipped.retain(|p, _| paths.contains(p.as_path()));
     }
 
     /// 文件 `path` 里取消勾选的各处改动。
@@ -55,22 +64,10 @@ impl Checks {
         add.insert(path.to_path_buf());
     }
 
-    /// 按别处记下的勾选恢复文件 `path`（`untracked` 是否未跟踪）：`on` 是否勾上，`skips` 是其中
+    /// 按别处记下的勾选恢复文件 `path`：`on` 是否勾上，`skips` 是其中
     /// 取消勾选的各处改动。
-    pub(in crate::app::git) fn restore(
-        &mut self,
-        path: &Path,
-        (untracked, on): (bool, bool),
-        skips: Option<Vec<Skip>>,
-    ) {
-        self.version += 1;
-        self.included.remove(path);
-        self.excluded.remove(path);
-        match (on, untracked) {
-            (true, true) => _ = self.included.insert(path.to_path_buf()),
-            (false, false) => _ = self.excluded.insert(path.to_path_buf()),
-            _ => {}
-        }
+    pub(in crate::app::git) fn restore(&mut self, path: &Path, on: bool, skips: Option<Vec<Skip>>) {
+        self.set(path, on);
         match skips.filter(|s| on && !s.is_empty()) {
             Some(skips) => _ = self.skipped.insert(path.to_path_buf(), skips),
             None => _ = self.skipped.remove(path),

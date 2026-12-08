@@ -99,6 +99,7 @@ fn command_and_shift_clicks_select_several_changes_for_one_check_and_rollback() 
             MenuCommand::CopyPath,
             MenuCommand::CopyRelativePath,
             MenuCommand::CopyFileName,
+            MenuCommand::ChangelistNewForFiles,
         ]
     );
     // 菜单里的勾选、取消勾选作用于选中的两个，没选中的不动。

@@ -25,8 +25,9 @@ impl CommitRows {
     fn file_row(&self, index: usize, preferred: Option<CommitGroup>) -> Option<usize> {
         let rows = self.file_rows.get(index)?;
         preferred
-            .and_then(|group| rows[group.index()])
-            .or_else(|| rows.iter().flatten().copied().min())
+            .and_then(|group| rows.iter().flatten().find(|&&(g, _)| g == group))
+            .or(rows[0].as_ref())
+            .map(|&(_, row)| row)
     }
 }
 
@@ -161,15 +162,16 @@ impl App {
             return false;
         }
         let preferred = self.commit_preferred_group(&entry.path);
-        let staging = self.git.commit.staging();
+        let commit = &self.git.commit;
         let selected = rows
             .file_row(index, preferred)
             .and_then(|r| rows.group_of(r))
-            .or_else(|| preferred.filter(|g| g.holds(entry, staging)))
+            .or_else(|| preferred.filter(|&g| commit.group_holds(g, entry)))
             .or_else(|| {
-                CommitGroup::ALL
+                commit
+                    .groups()
                     .into_iter()
-                    .find(|g| g.holds(entry, staging))
+                    .find(|&g| commit.group_holds(g, entry))
             });
         selected == Some(group)
     }
@@ -208,7 +210,9 @@ impl App {
             _ if entry.conflicted() => DiffKind::Whole,
             CommitGroup::Staged => DiffKind::Staged,
             CommitGroup::Changes => DiffKind::Unstaged,
-            CommitGroup::Conflicts | CommitGroup::Untracked => DiffKind::Whole,
+            CommitGroup::Conflicts | CommitGroup::Untracked | CommitGroup::Changelist(_) => {
+                DiffKind::Whole
+            }
         }
     }
 
@@ -588,10 +592,9 @@ impl App {
         // 目录排在其子目录之前，因此最后一个包含该文件的行即最内层。
         rows.iter().rposition(|row| match row {
             CommitRow::File { index: i, .. } => *i == index,
-            CommitRow::Group(group) => group.holds(entry, self.git.commit.staging()),
+            CommitRow::Group(group) => self.git.commit.group_holds(*group, entry),
             CommitRow::Dir { group, dir, .. } => {
-                group.holds(entry, self.git.commit.staging())
-                    && entry.path.starts_with(root.join(dir))
+                self.git.commit.group_holds(*group, entry) && entry.path.starts_with(root.join(dir))
             }
         })
     }

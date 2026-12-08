@@ -597,6 +597,14 @@ pub enum MenuCommand {
     CommitDiscardAll,
     /// 变更列表中放弃当前仓库已勾选文件的更改（先确认）。
     CommitDiscardChecked,
+    /// 更改列表的管理与文件移动，参数为仓库内列表标识。
+    ChangelistNew,
+    ChangelistNewForFiles,
+    ChangelistEdit(u32),
+    ChangelistActive(u32),
+    ChangelistDelete(u32),
+    ChangelistRollback(u32),
+    ChangelistMove(u32),
     /// 提交视图的「⋯」：变更列表里勾上（为真）或取消勾选全部文件。
     CommitCheckAll(bool),
     /// 提交视图的「⋯」：按目录排成树（排成树时打勾）。
@@ -914,6 +922,14 @@ impl MenuCommand {
             MenuCommand::CommitRun => t!("git-commit-button"),
             MenuCommand::CommitDiscardAll => t!("menu-commit-discard-all"),
             MenuCommand::CommitDiscardChecked => t!("menu-commit-discard-checked"),
+            MenuCommand::ChangelistNew | MenuCommand::ChangelistNewForFiles => {
+                t!("git-changelist-new-menu")
+            }
+            MenuCommand::ChangelistEdit(_) => t!("git-changelist-edit-menu"),
+            MenuCommand::ChangelistActive(_) => t!("git-changelist-set-active"),
+            MenuCommand::ChangelistDelete(_) => t!("git-changelist-delete"),
+            MenuCommand::ChangelistRollback(_) => t!("menu-git-roll-back"),
+            MenuCommand::ChangelistMove(_) => "",
             MenuCommand::CommitCheckAll(true) => t!("menu-commit-check-all"),
             MenuCommand::CommitCheckAll(false) => t!("menu-commit-uncheck-all"),
             MenuCommand::CommitTree => t!("menu-commit-tree"),
@@ -1425,6 +1441,8 @@ pub enum MenuTarget {
     TerminalShells,
     /// 提交视图改动列表里的一个文件。
     CommitFile(PathBuf),
+    /// 勾选式提交视图的更改列表标题。
+    Changelist(u32),
     /// 提交视图中一个仓库的标题行（含「没有更改的仓库」下的各行）：该仓库的根目录。
     Repository(PathBuf),
     /// 推送对话框的远程。

@@ -28,11 +28,14 @@ struct PickedCommit {
     dropped: Vec<PathBuf>,
     /// 是否勾上了已暂存的删除（见 [`Entry::staged_deletion`]）：不必再暂存，提交时一并写入。
     already_staged: bool,
+    /// 整个提交的状态条目，也包括已暂存的删除。
+    complete: Vec<PathBuf>,
 }
 
 impl PickedCommit {
     /// 记录一个整个提交的勾上文件；已暂存的删除不交给 `git add`（见 [`Entry::staged_deletion`]）。
     fn push_whole(&mut self, entry: &Entry) {
+        self.complete.push(entry.path.clone());
         if entry.staged_deletion() {
             self.already_staged = true;
             return;
@@ -41,6 +44,27 @@ impl PickedCommit {
         // 改名的文件，原来的路径一并提交，否则提交里同时留着新旧两个文件；改名已经暂存时原来的
         // 路径已移出暂存区，不再暂存。
         self.whole.extend(entry.unstaged_from().cloned());
+    }
+
+    /// 部分提交后仍有改动的路径留在原组，已经提交干净的从列表移除。
+    fn clear_changelist_paths(&self, git: &Git, root: &Path, sender: &Sender<Outcome>) {
+        let mut paths = self.complete.clone();
+        if !self.partial.is_empty()
+            && let Ok(status) = git.status(root, &Cancel::default())
+            && !status.truncated
+        {
+            let remaining: HashSet<&Path> =
+                status.entries.iter().map(|e| e.path.as_path()).collect();
+            paths.extend(
+                self.partial
+                    .iter()
+                    .filter(|(path, _)| !remaining.contains(path.as_path()))
+                    .map(|(path, _)| path.clone()),
+            );
+        }
+        if !paths.is_empty() {
+            let _ = sender.send(Outcome::ChangelistCommitted(root.to_path_buf(), paths));
+        }
     }
 
     /// 是否没有任何要提交的勾上文件。
@@ -75,6 +99,7 @@ impl App {
         for entry in &entries {
             self.git.commit.set_checked(entry, on);
         }
+        self.fill_changelist_comment();
         self.request_redraw();
     }
 
@@ -169,6 +194,7 @@ impl App {
                 let mut done = super::actions::CommittedIn::default();
                 if own || amend {
                     let oid = write_picked(git, root, (&message, options), &plan, merging)?;
+                    plan.clear_changelist_paths(git, root, &sender);
                     done.add(root, oid);
                 }
                 for (other, plan, sign_off) in &others {
@@ -177,8 +203,10 @@ impl App {
                         sign_off: *sign_off,
                         ..options
                     };
-                    let oid = write_picked(git, other, (&message, options), plan, false);
-                    done.add(other, oid.map_err(|error| done.failed(other, &error))?);
+                    let oid = write_picked(git, other, (&message, options), plan, false)
+                        .map_err(|error| done.failed(other, &error))?;
+                    plan.clear_changelist_paths(git, other, &sender);
+                    done.add(other, oid);
                 }
                 Ok(done.first.unwrap_or_default())
             };
@@ -326,9 +354,10 @@ fn rebuild_picked(
 }
 
 impl CommitState {
-    /// 文件 `entry` 是否勾上：已跟踪的文件默认勾上，未跟踪的文件勾上后才算。
+    /// 冲突沿用默认勾选，其余文件默认仅勾选 Active 更改列表中的文件。
     pub(super) fn picked(&self, entry: &Entry) -> bool {
-        self.picks.picked(entry)
+        let default = self.changelist_active(self.changelist_group(entry)) || entry.conflicted();
+        self.picks.picked(entry, default)
     }
 
     /// 文件的勾选框：`Some(true)` 整个提交，`Some(false)` 只提交一部分改动，`None` 不提交。

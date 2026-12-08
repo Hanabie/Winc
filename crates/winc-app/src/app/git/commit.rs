@@ -8,6 +8,7 @@
 //! 绘制在 `view/git/commit.rs`，点击区域见 `commit_hits`。
 
 mod actions;
+mod changelist;
 mod compose;
 mod generate;
 mod ignore;
@@ -166,7 +167,7 @@ pub(crate) enum CommitName {
 /// 改动列表里的一组。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CommitGroup {
-    /// 暂存区视图中为未暂存的更改（含未跟踪的文件），勾选式下为已跟踪文件的更改，默认勾选。
+    /// 暂存区视图中为未暂存的更改（含未跟踪的文件），勾选式下为默认更改列表。
     Changes,
     /// 合并、拣选、变基时有冲突的文件。
     ///
@@ -176,18 +177,18 @@ pub enum CommitGroup {
     Untracked,
     /// 暂存区中有内容的文件；只在暂存区视图中有。只暂存了一部分的文件同时列在「更改」一组。
     Staged,
+    /// 勾选式下的自定义更改列表，按仓库内的标识区分。
+    Changelist(u32),
 }
 
 impl CommitGroup {
     /// 各组在列表中自上而下的顺序。
-    pub const ALL: [CommitGroup; CommitGroup::COUNT] = [
+    pub const ALL: [CommitGroup; 4] = [
         CommitGroup::Conflicts,
         CommitGroup::Staged,
         CommitGroup::Changes,
         CommitGroup::Untracked,
     ];
-    /// 组的个数。
-    pub const COUNT: usize = 4;
 }
 
 impl CommitGroup {
@@ -198,11 +199,8 @@ impl CommitGroup {
             CommitGroup::Conflicts => t!("git-commit-group-conflicts"),
             CommitGroup::Untracked => t!("git-commit-group-untracked"),
             CommitGroup::Staged => t!("git-commit-group-staged"),
+            CommitGroup::Changelist(_) => "",
         }
-    }
-
-    fn index(self) -> usize {
-        self as usize
     }
 
     /// `entry` 是否属于这一组；`staging` 表示是否为暂存区视图。
@@ -216,6 +214,7 @@ impl CommitGroup {
             CommitGroup::Changes if staging => plain && entry.unstaged.is_some(),
             CommitGroup::Changes => plain && !entry.untracked(),
             CommitGroup::Untracked => !staging && plain && entry.untracked(),
+            CommitGroup::Changelist(_) => false,
         }
     }
 }
@@ -270,12 +269,12 @@ pub(crate) struct CommitRows {
     members: Vec<usize>,
     /// 各组标题行的行号和组，按行的顺序。
     heads: Vec<(usize, CommitGroup)>,
-    /// 每个文件在各组里的行号，按 `Status::entries` 的下标排；所在的组或目录收起时为 `None`。
-    file_rows: Vec<[Option<usize>; CommitGroup::COUNT]>,
-    /// 每组的文件在 `members` 里的那一段（下标是 `CommitGroup as usize`）。
-    groups: [Range<usize>; CommitGroup::COUNT],
-    /// 列表里每个目录行的文件在 `members` 里的那一段：下标同上，键是相对仓库根目录的目录。
-    dirs: [HashMap<PathBuf, Range<usize>>; CommitGroup::COUNT],
+    /// 每个文件在各组里的可见行号，按 `Status::entries` 的下标排；部分暂存的文件最多有两行。
+    file_rows: Vec<[Option<(CommitGroup, usize)>; 2]>,
+    /// 每组的文件在 `members` 里的那一段。
+    groups: HashMap<CommitGroup, Range<usize>>,
+    /// 列表里每个目录行的文件在 `members` 里的那一段：按组和相对仓库根目录的目录索引。
+    dirs: HashMap<CommitGroup, HashMap<PathBuf, Range<usize>>>,
     /// 组、目录行的勾选框（见 [`CommitRows::members_state`]）：（勾选的版本，按那一段在
     /// `members` 里的位置记下的结果）。
     states: RefCell<MemberStates>,
@@ -289,10 +288,13 @@ impl CommitRows {
     /// 列表里的全部文件：（所在的组，`Status::entries` 的下标），按组的顺序、组内按列表中的
     /// 顺序；收起的组和目录里的文件也在内。两组都有内容的文件出现两次。
     pub(crate) fn files(&self) -> impl Iterator<Item = (CommitGroup, usize)> + '_ {
-        CommitGroup::ALL.into_iter().flat_map(move |group| {
-            let range = self.groups[group.index()].clone();
-            self.members[range].iter().map(move |&index| (group, index))
-        })
+        self.groups_shown()
+            .flat_map(move |group| self.group(group).iter().map(move |&index| (group, index)))
+    }
+
+    /// 按显示顺序列出分组，包括空的 Active 更改列表。
+    pub(super) fn groups_shown(&self) -> impl Iterator<Item = CommitGroup> + '_ {
+        self.heads.iter().map(|&(_, group)| group)
     }
 
     /// 返回第 `row` 行所在的组：该行或它之前最近的组标题行；没有这一行时为 `None`。
@@ -306,13 +308,16 @@ impl CommitRows {
 
     /// 组 `group` 里的文件（`Status::entries` 的下标）。
     pub fn group(&self, group: CommitGroup) -> &[usize] {
-        &self.members[self.groups[group.index()].clone()]
+        self.groups
+            .get(&group)
+            .map_or(&[], |r| &self.members[r.clone()])
     }
 
     /// 组 `group` 里目录 `dir`（相对仓库根目录）下面的文件；列表里没有这个目录行时为空。
     pub fn dir(&self, group: CommitGroup, dir: &Path) -> &[usize] {
-        self.dirs[group.index()]
-            .get(dir)
+        self.dirs
+            .get(&group)
+            .and_then(|dirs| dirs.get(dir))
             .map_or(&[], |r| &self.members[r.clone()])
     }
 
@@ -353,9 +358,11 @@ impl CommitRows {
         self.members.extend(files.iter().map(|&(index, _)| index));
         for &(index, _) in files {
             if self.file_rows.len() <= index {
-                self.file_rows.resize(index + 1, [None; CommitGroup::COUNT]);
+                self.file_rows.resize(index + 1, [None; 2]);
             }
-            self.file_rows[index][group.index()] = Some(self.rows.len());
+            let rows = &mut self.file_rows[index];
+            let slot = usize::from(rows[0].is_some());
+            rows[slot] = Some((group, self.rows.len()));
             self.rows.push(CommitRow::File { index, depth });
         }
     }
@@ -709,6 +716,8 @@ enum Outcome {
     ///
     /// 第二项是提交的信息，第三项是在哪个仓库里提交的。
     Committed(Result<String, String>, String, PathBuf),
+    /// 勾选式下一个仓库提交成功；清掉其中已提交完的路径。
+    ChangelistCommitted(PathBuf, Vec<PathBuf>),
     /// 取到了上一次提交的信息（打开「修改上一次提交」时）。
     LastMessage(String),
     /// 取到了 `HEAD` 指向的提交（`HEAD` 变了以后），第二项是在哪个仓库里取的。
@@ -867,8 +876,14 @@ pub(crate) struct CommitState {
     index_version: u64,
     /// 这次合并（拣选、还原）的提交信息草稿已经填进去过了：用户清空以后不再填。
     pub(super) prefilled: bool,
-    /// 收起的组（下标是 `CommitGroup as usize`）。
-    collapsed: [bool; CommitGroup::COUNT],
+    /// 当前仓库的更改列表，跟随 Git 状态加载。
+    changelists: Option<changelist::Changelists>,
+    changelist_needs_save: bool,
+    changelist_read_failed: bool,
+    /// 最近一次提供的草稿，刷新时不重复填入已清除的备注。
+    changelist_comment: Option<(u32, String)>,
+    /// 收起的组。
+    collapsed: HashSet<CommitGroup>,
     /// 平铺显示（不按目录排成树）：每个文件一行，名字后面淡色写所在目录。默认平铺；用标题行的
     /// 切换按钮改成树形。
     flat: bool,
@@ -877,8 +892,8 @@ pub(crate) struct CommitState {
     /// 是否把只有一个子目录、没有文件的各级目录合成一行（「src/core」），跟随设置
     /// `compactFolders`。
     compact: bool,
-    /// 每一组里收起的目录（相对仓库根目录；下标是 `CommitGroup as usize`）。
-    collapsed_dirs: [HashSet<PathBuf>; CommitGroup::COUNT],
+    /// 每一组里收起的目录（相对仓库根目录）。
+    collapsed_dirs: HashMap<CommitGroup, HashSet<PathBuf>>,
     /// 收起、平铺的样子每变一次加 1。
     ///
     /// 这些字段只经下面的方法改，和 `GitState::generation` 一起作为排好的各行（`rows`）的
@@ -1053,7 +1068,11 @@ impl Default for CommitState {
             index: HashMap::new(),
             index_version: 0,
             prefilled: false,
-            collapsed: [false; CommitGroup::COUNT],
+            changelists: None,
+            changelist_needs_save: false,
+            changelist_read_failed: false,
+            changelist_comment: None,
+            collapsed: HashSet::new(),
             flat: true,
             sort: CommitSort::Path,
             compact: true,

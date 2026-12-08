@@ -9,7 +9,11 @@ use crate::keymap::{self, Action, Preset};
 #[test]
 fn repository_log_uses_the_selected_tree_root() {
     let dir = sample_folder("git-repository-log");
-    if GitCommand::new("git").arg("--version").output().is_err() {
+    if GitCommand::new(git_program())
+        .arg("--version")
+        .output()
+        .is_err()
+    {
         assert!(std::env::var_os("CI").is_none(), "CI 上必须能运行 git");
         eprintln!("跳过：无法运行 git");
         let _ = std::fs::remove_dir_all(&dir);
@@ -17,13 +21,13 @@ fn repository_log_uses_the_selected_tree_root() {
     }
     let repo = |name: &str| {
         let root = dir.join(name);
-        let init = GitCommand::new("git")
+        let init = GitCommand::new(git_program())
             .args(["init", "-q", "-b", "main"])
             .arg(&root)
             .output()
             .unwrap();
         assert!(init.status.success(), "{init:?}");
-        let commit = GitCommand::new("git")
+        let commit = GitCommand::new(git_program())
             .arg("-C")
             .arg(&root)
             .args([
@@ -59,6 +63,7 @@ fn repository_log_uses_the_selected_tree_root() {
         let mut app = app_with(&dir, false);
         app.config.git_log_placement = Some(placement);
         app.git.panel.docked = placement == winc_config::LogPlacement::Panel;
+        app.config.git_path = Some(git_program().to_string_lossy().into_owned());
         app.settings_toggle(Setting::GitModule);
         assert!(app.git.repositories.contains(&frontend));
         app.git_set_root(Some(backend.clone()));
@@ -101,6 +106,7 @@ fn repository_log_uses_the_selected_tree_root() {
 
     // 分支尚在首次读取时，对当前仓库打开日志要等待分支，首次重绘不会提前加载全部分支。
     let mut app = app_with(&dir, false);
+    app.config.git_path = Some(git_program().to_string_lossy().into_owned());
     app.settings_toggle(Setting::GitModule);
     app.git_set_root(Some(backend.clone()));
     app.git.branches.clear();

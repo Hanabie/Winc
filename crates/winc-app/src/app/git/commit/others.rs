@@ -870,7 +870,7 @@ impl App {
             let path = &entry.path;
             let on = commit.other_checked.remove(path);
             let skips = commit.other_skipped.remove(path);
-            commit.picks.restore(path, (entry.untracked(), on), skips);
+            commit.picks.restore(path, on, skips);
         }
     }
 

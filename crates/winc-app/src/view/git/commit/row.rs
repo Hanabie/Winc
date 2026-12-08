@@ -194,38 +194,51 @@ fn draw_group_row(
     });
     r.checkbox(app, frame, group_check, cy, state);
     // 组标题：小一号的次要色字，右端一个写文件数的小圆角徽标；常态下徽标左侧汇总该组的 `+A −D`。
-    let title = group.title();
+    let commit = &app.git.commit;
+    let active = commit.changelist_active(group);
+    let name = commit.changelist_title(group);
+    let title = if active {
+        t!("git-changelist-active-title", name = name)
+    } else {
+        name.to_owned()
+    };
     let title_x = group_check + ICON;
-    label(
-        frame,
-        app,
-        app.fonts.ui_small,
-        (title_x, band),
-        title,
-        p.text_muted,
-        list,
-    );
+    let size = app.fonts.ui_small;
     let count = members.len().to_string();
     let tail = count_tail(app, frame, &count);
     draw_count_pill(app, frame, band, &count, list);
-    if let Some(actions) = group_row_actions(group, r.staging).filter(|_| hovered) {
+    let mut title_end = stat_right(band, tail);
+    if let Some(actions) =
+        group_row_actions(group, r.staging).filter(|_| hovered && !members.is_empty())
+    {
         let strip = actions_home(band, actions.len(), tail);
+        title_end = strip.first.x - ActionStrip::GAP;
         draw_row_actions(app, frame, (strip, actions), list, hits);
     } else if group != CommitGroup::Conflicts {
         let entries = members.iter().filter_map(|&idx| status.entries.get(idx));
         let stats = group_line_stats(status, entries, r.staging, group == CommitGroup::Staged);
-        let title_w = frame.measure(Font::ui(app.fonts.ui_small), title);
-        if let Some(stat) = LineStatLayout::place(
-            app,
-            frame,
-            stats,
-            (title_x, title_w, stat_right(band, tail)),
-        ) {
+        let min_title = frame.measure(Font::ui(size), &title).min(64.0);
+        if let Some(stat) =
+            LineStatLayout::place(app, frame, stats, (title_x, min_title, title_end))
+        {
+            title_end = stat.text_end();
             stat.draw(app, frame, band, 1.0, list);
         }
     }
+    let title = ellipsize(frame, &title, size, (title_end - title_x).max(0.0));
+    label(
+        frame,
+        app,
+        size,
+        (title_x, band),
+        &title,
+        if active { p.accent } else { p.text_muted },
+        list,
+    );
     let check = Rect::new(group_check - 8.0, y + 4.0, 16.0, 16.0);
-    r.check_hit(hits, check, CommitTarget::GroupCheck(group));
+    if !members.is_empty() {
+        r.check_hit(hits, check, CommitTarget::GroupCheck(group));
+    }
     hits.push((band.intersect(list), CommitTarget::Group(group)));
 }
 

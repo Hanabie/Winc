@@ -13,17 +13,8 @@ impl App {
         &self,
     ) -> Vec<crate::app::input::context_menu::MenuEntry> {
         use crate::app::input::context_menu::MenuEntry;
-        // 没有文件的组不显示，不算在内。
-        let shown = || {
-            let status = self.git.status.as_ref();
-            CommitGroup::ALL.into_iter().filter(move |group| {
-                status.is_some_and(|s| {
-                    s.entries
-                        .iter()
-                        .any(|e| group.holds(e, self.git.commit.staging()))
-                })
-            })
-        };
+        let rows = self.commit_rows();
+        let shown = || rows.groups_shown();
         let others_collapsed = !self.commit_shows_others()
             || self
                 .git
@@ -33,7 +24,12 @@ impl App {
         let all_collapsed =
             shown().all(|group| self.git.commit.group_collapsed(group)) && others_collapsed;
         let all_expanded = shown().all(|group| !self.git.commit.group_collapsed(group))
-            && self.git.commit.collapsed_dirs.iter().all(HashSet::is_empty)
+            && self
+                .git
+                .commit
+                .collapsed_dirs
+                .values()
+                .all(HashSet::is_empty)
             && self.git.commit.other_folds.is_empty()
             && self.git.commit.other_collapsed_dirs.is_empty();
         let busy = self.git.branch.running.is_some();
@@ -113,6 +109,11 @@ impl App {
         };
         changes.push(MenuEntry::Separator);
         if !self.git.commit.staging() {
+            changes.push(MenuEntry::Item(
+                MenuCommand::ChangelistNew,
+                self.changelists_editable(),
+            ));
+            changes.extend(self.hidden_changelist_menus());
             let checked = self.checked_rollback_entries().next().is_some();
             let idle = !busy && !self.git.commit.busy;
             changes.push(MenuEntry::Item(
@@ -303,6 +304,10 @@ impl App {
                 self.set_commit_checked(&paths, on);
             }
             MenuCommand::CommitDiscardChecked => self.confirm_discard_checked(),
+            MenuCommand::ChangelistNew
+            | MenuCommand::ChangelistActive(_)
+            | MenuCommand::ChangelistEdit(_)
+            | MenuCommand::ChangelistDelete(_) => self.run_changelist_command(command, Vec::new()),
             MenuCommand::CommitDiscardAll => {
                 let entries = self.git.status.iter().flat_map(|s| &s.entries);
                 let tracked = entries.filter(|e| !e.untracked() && !e.conflicted());
@@ -348,15 +353,19 @@ impl App {
         }
         // 先在展开状态下扫描当前仓库的所有目录，连同分组一并记为折叠。
         if let (Some(status), Some(root)) = (self.git.status.as_ref(), self.git.root.as_deref()) {
-            let saved_groups = self.git.commit.collapsed;
+            let saved_groups = std::mem::take(&mut self.git.commit.collapsed);
             let saved_dirs = std::mem::take(&mut self.git.commit.collapsed_dirs);
-            self.git.commit.collapsed = [false; CommitGroup::COUNT];
             let all = self.git.commit.build_rows(status, root);
             self.git.commit.collapsed = saved_groups;
             self.git.commit.collapsed_dirs = saved_dirs;
             for row in all.iter() {
                 if let CommitRow::Dir { group, dir, .. } = row {
-                    self.git.commit.collapsed_dirs[group.index()].insert(dir.clone());
+                    self.git
+                        .commit
+                        .collapsed_dirs
+                        .entry(*group)
+                        .or_default()
+                        .insert(dir.clone());
                 }
             }
         }
@@ -412,6 +421,18 @@ impl App {
         path: PathBuf,
     ) {
         use crate::app::input::context_menu::MenuCommand;
+        if matches!(
+            command,
+            MenuCommand::ChangelistMove(_) | MenuCommand::ChangelistNewForFiles
+        ) {
+            let paths = if self.commit_multi_selected() {
+                self.commit_selection()
+            } else {
+                vec![path]
+            };
+            self.run_changelist_command(command, paths);
+            return;
+        }
         // 选中了多个文件时（菜单只有这几项）作用于选中的各个文件。
         if self.commit_multi_selected() {
             let paths = self.commit_selection();
