@@ -236,6 +236,7 @@ impl App {
     pub(super) fn terminal_context_target(&mut self, x: f32, y: f32) -> Option<(u16, Option<u32>)> {
         let hit = self.terminal_contains(x, y)
             && y >= self.terminal_view().y
+            && (self.terminal.services().is_none() || x >= self.terminal_content_card().x)
             && self.terminal.tab().is_some();
         if !hit {
             return None;

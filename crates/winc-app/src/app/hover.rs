@@ -164,7 +164,8 @@ impl Hover {
                         | terminal::HeaderHit::ShellMenu
                         | terminal::HeaderHit::Find(_)
                         | terminal::HeaderHit::Hide
-                        | terminal::HeaderHit::Run(_),
+                        | terminal::HeaderHit::Run(_)
+                        | terminal::HeaderHit::Service(_),
                 )
                 | Hover::Status(
                     StatusItem::Position

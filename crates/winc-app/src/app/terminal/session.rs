@@ -27,7 +27,7 @@ impl App {
         let focused = t.tab().map(|tab| tab.id);
         for (at, column) in columns.iter_mut().enumerate() {
             let shells = (t.group_tabs(at).iter().flat_map(|tab| tab.split_order()))
-                .filter(|tab| tab.run.is_none());
+                .filter(|tab| tab.run.is_none() && tab.services.is_none());
             for tab in shells {
                 if Some(tab.id) == focused {
                     active = Some((at, column.len()));

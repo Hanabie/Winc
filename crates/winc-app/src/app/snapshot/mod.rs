@@ -45,6 +45,7 @@ mod table;
 #[cfg(unix)]
 mod terminal;
 mod terminal_area;
+mod terminal_services;
 mod tiny;
 mod windows;
 mod workspace;

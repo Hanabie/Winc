@@ -667,7 +667,7 @@ fn restored_remote_tabs_wait_for_the_shell_setup() {
     assert_eq!(started(&app)[1], "cd '/srv' && exec $SHELL -l");
 }
 
-/// 能选的 shell 不止一个时才有下拉箭头；选中的 shell 用来启动，重新启动和现场都带着它。
+/// 下拉菜单可以打开「运行配置」；选中的 shell 用来启动，重新启动和现场都带着它。
 #[test]
 fn the_shell_menu_starts_the_chosen_shell_and_remembers_it() {
     use crate::app::input::context_menu::{MenuCommand, MenuEntry};
@@ -687,10 +687,10 @@ fn the_shell_menu_starts_the_chosen_shell_and_remembers_it() {
         command: format!("/bin/{name}"),
     };
 
-    // 只有一个可选时不显示。
+    // 只有一个 shell 时仍可从菜单打开「运行配置」。
     app.terminal.shells = vec![choice("zsh")];
     paint(&mut app);
-    assert!(!has_menu(&app));
+    assert!(has_menu(&app));
 
     app.terminal.shells = vec![choice("zsh"), choice("bash")];
     paint(&mut app);
@@ -722,6 +722,8 @@ fn the_shell_menu_starts_the_chosen_shell_and_remembers_it() {
         [
             MenuEntry::Item(MenuCommand::NewTerminalShell(0), true),
             MenuEntry::Item(MenuCommand::NewTerminalShell(1), true),
+            MenuEntry::Separator,
+            MenuEntry::Item(MenuCommand::OpenRunServices, true),
         ]
     );
     let label = app.menu_label(MenuCommand::NewTerminalShell(1));

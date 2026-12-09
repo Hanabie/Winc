@@ -230,7 +230,7 @@ impl App {
         if self.terminal_in_editor() {
             return;
         }
-        let Some(id) = self.terminal.tab().map(|tab| tab.id) else {
+        let Some(id) = self.terminal.active_tab().map(|tab| tab.id) else {
             return;
         };
         let drop = TabDrop::Into {
@@ -248,7 +248,7 @@ impl App {
             return;
         }
         if self.terminal.crashed {
-            self.restart_terminal_tab();
+            self.restart_terminal_after_crash();
         }
         let drop = TabDrop::Into {
             pane: self.editor.panes.focused,
@@ -402,10 +402,18 @@ impl App {
         };
         self.terminal.cancel_group_wants(at);
         let ids = self.with_terminal_group(at, |app| {
-            let all: Vec<(u16, bool)> = (app.terminal.tabs.iter().flat_map(TermTab::panes))
+            let all: Vec<(u16, bool)> = (app.terminal.tabs.iter().flat_map(TermTab::terminals))
                 .map(|tab| (tab.id, tab.output.is_some()))
                 .collect();
             if let Some(client) = &app.terminal.client {
+                for services in app
+                    .terminal
+                    .tabs
+                    .iter()
+                    .filter_map(|tab| tab.services.as_deref())
+                {
+                    services.stop_all(client);
+                }
                 for &(tab, saved) in &all {
                     // 用户关掉的终端以后不再恢复，保存的输出一并删掉。
                     if saved {
@@ -415,6 +423,13 @@ impl App {
                 }
             }
             let ids: Vec<u16> = all.into_iter().map(|(id, _)| id).collect();
+            for tab in &app.terminal.tabs {
+                if tab.services.is_some() {
+                    app.terminal
+                        .run_queue
+                        .retain(|start| start.owner != Some(tab.id));
+                }
+            }
             app.terminal.tabs.clear();
             ids
         });
@@ -424,11 +439,7 @@ impl App {
             self.forget_terminal_tab(id);
         }
         self.tidy_terminal_groups();
-        if self.terminal.tab_count() == 0 && self.terminal.want.is_empty() {
-            self.terminal.client = None;
-            self.terminal.ready = false;
-            self.terminal.crashed = false;
-        }
+        self.terminal.release_unused_terminal_helper();
     }
 
     /// 关闭指定编辑器终端标签前确认其中正在运行的程序，不影响其他终端。
@@ -445,7 +456,7 @@ impl App {
                     .terminal
                     .group_tabs(at)
                     .iter()
-                    .flat_map(TermTab::panes)
+                    .flat_map(TermTab::terminals)
                     .any(|tab| tab.busy().is_some())
         });
         busy && self.confirm_terminal_quit(CloseRequest::Tabs(documents.to_vec()))

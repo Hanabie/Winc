@@ -155,6 +155,8 @@ pub(crate) enum TabEnd {
 pub(crate) struct TermTab {
     /// 标签编号，辅助进程用它区分各标签；面板内唯一。
     pub id: u16,
+    /// 「运行配置」标签的状态；普通终端没有此项。
+    pub services: Option<Box<super::services::Services>>,
     /// 屏幕上的行。
     pub rows: Vec<Line>,
     /// 光标在屏幕上的位置。
@@ -322,6 +324,7 @@ impl TermTab {
     pub fn new(id: u16, size: Size) -> TermTab {
         TermTab {
             id,
+            services: None,
             rows: vec![Line::default(); usize::from(size.rows)],
             cursor: Cursor {
                 visible: true,
@@ -590,7 +593,9 @@ impl TermTab {
 
     /// 标签上显示的名字：用户起的名字、程序设的标题、前台进程名，都没有时是「终端」。
     pub fn label(&self) -> &str {
-        if !self.name.is_empty() {
+        if self.services.is_some() {
+            winc_i18n::t!("terminal-services")
+        } else if !self.name.is_empty() {
             &self.name
         } else if !self.title.is_empty() {
             &self.title

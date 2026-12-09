@@ -10,7 +10,12 @@ impl App {
     /// 画完。
     pub(in crate::app) fn terminal_input(&mut self, bytes: Vec<u8>) {
         let t = &mut self.terminal;
-        let (Some(client), Some(tab)) = (&t.client, t.tabs.get_mut(t.active)) else {
+        let (Some(client), Some(tab)) = (
+            &t.client,
+            t.tabs
+                .get_mut(t.active)
+                .and_then(TermTab::output_terminal_mut),
+        ) else {
             return;
         };
         if tab.ended.is_some() || bytes.is_empty() {
@@ -82,7 +87,7 @@ impl App {
     /// 没有选区时什么也不做；选区里有还没取回的历史行时先要，回来再复制。
     pub(in crate::app) fn terminal_copy(&mut self, clear: bool) {
         let t = &mut self.terminal;
-        let Some(tab) = t.tabs.get_mut(t.active) else {
+        let Some(tab) = t.tab_mut() else {
             return;
         };
         match tab.selected_text() {

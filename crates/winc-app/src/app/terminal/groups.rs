@@ -155,7 +155,7 @@ impl TerminalPanel {
                 let at = self.want_groups.get(i).copied().unwrap_or(self.group_at);
                 self.editor_at(at).is_none() && self.group_dock(at) == dock
             })
-            || (dock == Dock::Primary && !self.run_queue.is_empty())
+            || (dock == Dock::Primary && self.run_queue.iter().any(|start| start.owner.is_none()))
     }
 
     /// 返回第 `at` 栏占所属面板的份额，省略分栏记录时为 1。
@@ -195,16 +195,18 @@ impl TerminalPanel {
         (0..self.group_count())
             .filter(|&at| self.group_shown(at))
             .filter_map(|at| match self.groups.get(at) {
-                Some(group) if at != self.group_at => group.tabs.get(group.active),
+                Some(group) if at != self.group_at => group
+                    .tabs
+                    .get(group.active)
+                    .and_then(TermTab::output_terminal),
                 _ => self.tab(),
             })
     }
 
     /// 编号为 `id` 的终端（可以是拆分出的）在第几栏。
     pub(crate) fn group_of(&self, id: u16) -> Option<usize> {
-        (0..self.group_count()).find(|&at| {
-            (self.group_tabs(at).iter()).any(|tab| tab.panes().any(|pane| pane.id == id))
-        })
+        (0..self.group_count())
+            .find(|&at| (self.group_tabs(at).iter()).any(|tab| tab.contains_terminal(id)))
     }
 
     /// 把第 `at` 栏换成正在用的一栏，原来正在用的一栏放回它的位置。
@@ -339,6 +341,9 @@ impl TerminalPanel {
         let mut target = None;
         for at in 0..self.group_count() {
             for (root, tab) in self.group_tabs(at).iter().enumerate() {
+                if tab.services.is_some() {
+                    continue;
+                }
                 if remaining < tab.pane_count() {
                     target = Some((at, root, remaining));
                     break;
@@ -612,7 +617,7 @@ impl App {
     /// 把正在看的标签移到正在用的一栏后面新加的一栏（标签和终端里的右键菜单、命令面板）：面板
     /// 在下方时加在右边，在右侧时加在下面。这一栏只有它一个标签时不动。
     pub(in crate::app) fn move_terminal_to_new_group(&mut self) {
-        let Some(id) = self.terminal.tab().map(|tab| tab.id) else {
+        let Some(id) = self.terminal.active_tab().map(|tab| tab.id) else {
             return;
         };
         if self.terminal_movable_to_group() {
@@ -629,7 +634,7 @@ impl App {
         if self.terminal_in_editor() {
             return;
         }
-        let Some(id) = self.terminal.tab().map(|tab| tab.id) else {
+        let Some(id) = self.terminal.active_tab().map(|tab| tab.id) else {
             return;
         };
         let dock = self.terminal.group_dock(self.terminal.group_at).opposite();

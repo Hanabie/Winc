@@ -48,6 +48,8 @@ pub(crate) enum ScrollTarget {
     LogFiles,
     /// 终端面板的标签条。
     TerminalStrip,
+    /// 「运行配置」标签中的配置列表。
+    Services,
     /// 终端的回滚缓冲，或终端中接收滚轮的程序。
     Terminal,
     /// Markdown 预览。
@@ -79,6 +81,7 @@ impl ScrollTarget {
                 | Self::Results
                 | Self::Tree
                 | Self::TerminalStrip
+                | Self::Services
                 | Self::LogFiles
                 | Self::GitPanel
         )
@@ -179,6 +182,8 @@ impl App {
             || (self.terminal_dock_at(x, y).is_some() && y < terminal_header)
         {
             ScrollTarget::TerminalStrip
+        } else if self.service_list_at(x, y) {
+            ScrollTarget::Services
         } else if self.terminal_contains(x, y) {
             ScrollTarget::Terminal
         } else if self.preview.markdown.area.contains(x, y) {
@@ -273,6 +278,7 @@ impl App {
                 self.terminal.strip.wheel(delta);
             }
             ScrollTarget::Terminal => self.terminal_wheel(dy),
+            ScrollTarget::Services => self.scroll_services(dy),
             ScrollTarget::Markdown => {
                 // 横向滚动落在比正文宽的表格上时滚动该表格，其余按竖直方向滚动预览。
                 let table =

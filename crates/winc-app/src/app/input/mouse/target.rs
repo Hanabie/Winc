@@ -683,9 +683,13 @@ impl App {
                 .unwrap_or(Target::SearchDock(part));
         }
         if self.terminal_contains(x, y) {
-            if self
-                .terminal_tab_list()
-                .is_some_and(|list| list.contains(x, y))
+            if self.service_list_at(x, y)
+                || (self.terminal_shown_at(x, y)
+                    && self.terminal.services().is_some()
+                    && !self.terminal_view().contains(x, y))
+                || self
+                    .terminal_tab_list()
+                    .is_some_and(|list| list.contains(x, y))
             {
                 return Target::Blocked;
             }

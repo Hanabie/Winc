@@ -93,6 +93,12 @@ terminal-image-saved-elsewhere = 剪贴板中的图片已存为：{ $path }
 
 terminal-shell-select = 选择 Shell
 terminal-run-select = 选择运行配置
+terminal-services = 运行配置
+terminal-services-start = 运行
+terminal-services-stop = 停止
+terminal-services-running = 运行中
+terminal-services-no-configs = 添加运行配置后即可启动。
+terminal-services-no-output = 双击配置或点击运行按钮启动。
 terminal-run-again = 重新运行
 terminal-run-confirm = 要运行「{ $name }」吗？
 terminal-run-confirm-detail = 此命令来自项目的 .winc/run.json，将以当前用户的权限执行。请仅在信任此项目时运行。

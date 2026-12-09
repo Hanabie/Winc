@@ -246,7 +246,7 @@ pub enum UserEvent {
     /// 提示框中回答了是否允许运行项目自带的格式化工具。
     ToolChoice(Box<ToolAnswer>),
     /// 确认框中同意运行参数所指的运行配置。
-    RunApproved(Box<terminal::run::RunEntry>),
+    RunApproved(Box<terminal::run::RunEntry>, Option<u16>),
     /// 提示框中回答了是否信任 Git 仓库（第一个参数）指纹为第二个参数的配置。
     GitTrust(PathBuf, u64, bool),
     /// 已取得用户 shell 的环境，格式化工具在其 `PATH` 中查找。

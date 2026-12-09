@@ -109,6 +109,12 @@ terminal-image-saved-elsewhere = Saved the clipboard image to { $path }
 
 terminal-shell-select = Select Shell
 terminal-run-select = Select Run Configuration
+terminal-services = Run Configurations
+terminal-services-start = Run
+terminal-services-stop = Stop
+terminal-services-running = Running
+terminal-services-no-configs = Add a configuration to get started.
+terminal-services-no-output = Double-click the configuration or click Run to start.
 terminal-run-again = Run Again
 terminal-run-confirm = Run “{ $name }”?
 terminal-run-confirm-detail = This command comes from the project’s .winc/run.json and runs with your user permissions. Run it only if you trust this project.

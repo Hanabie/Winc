@@ -170,7 +170,7 @@ impl App {
         let t = &self.terminal;
         // shell 退出了、伪终端断开了、辅助进程中止了：重新开始，代码等辅助进程启动后再送。
         let dead = t.crashed || t.tab().is_some_and(|tab| tab.ended.is_some());
-        if t.tabs.is_empty() {
+        if t.tabs.is_empty() || (t.services().is_some() && (t.tab().is_none() || dead)) {
             self.terminal.pending_input = Some(bytes);
             self.new_terminal_tab();
         } else {

@@ -59,6 +59,9 @@ pub(crate) fn pane_cards(card: Rect, shares: &[f32], column: bool) -> Vec<Rect> 
 impl App {
     /// 当前标签各终端之间的分隔线；没有拆分时为空。
     pub(crate) fn terminal_pane_dividers(&self) -> Vec<Rect> {
+        if let Some(services) = self.terminal.services() {
+            return vec![services.parts(self.terminal_whole_card()).1];
+        }
         let Some(tab) = self.terminal.tab().filter(|t| t.pane_count() > 1) else {
             return Vec::new();
         };
@@ -80,7 +83,7 @@ impl App {
         if !self.terminal_shown_at(x, y) {
             return None;
         }
-        let column = self.terminal_group_right();
+        let column = self.terminal.services().is_none() && self.terminal_group_right();
         self.terminal_pane_dividers().iter().position(|line| {
             let grip = match column {
                 false => Rect::new(line.x - GRIP, line.y, line.w + 2.0 * GRIP, line.h),
@@ -102,6 +105,10 @@ impl App {
     /// 把第 `index` 条分隔线拖到 `(x, y)`：两侧的终端重新分配它们合起来的大小，各自不小于
     /// [`PANE_MIN`]，其余终端不变。
     pub(in crate::app) fn drag_terminal_split(&mut self, index: usize, (x, y): (f32, f32)) {
+        if self.terminal.services().is_some() {
+            self.resize_services_list(Some(x));
+            return;
+        }
         let Some(mut shares) = self.terminal.tab().map(TermTab::pane_shares) else {
             return;
         };
@@ -130,6 +137,10 @@ impl App {
 
     /// 双击第 `index` 条分隔线：两侧的终端平分它们合起来的大小。
     pub(in crate::app) fn reset_terminal_split(&mut self, index: usize) {
+        if self.terminal.services().is_some() {
+            self.resize_services_list(None);
+            return;
+        }
         let Some(mut shares) = self.terminal.tab().map(TermTab::pane_shares) else {
             return;
         };

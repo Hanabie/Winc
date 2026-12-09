@@ -173,7 +173,7 @@ impl App {
                 CursorIcon::ColResize
             }
         } else if self.active_terminal_split().is_some() {
-            if self.terminal_group_right() {
+            if self.terminal.services().is_none() && self.terminal_group_right() {
                 CursorIcon::RowResize
             } else {
                 CursorIcon::ColResize

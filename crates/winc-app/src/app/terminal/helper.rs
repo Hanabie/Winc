@@ -52,6 +52,9 @@ impl App {
     /// 面板在 `card` 时终端内容使用的范围（见 [`Self::terminal_content_card`]）。
     pub(crate) fn terminal_content_card_in(&self, card: Rect) -> Rect {
         let card = self.terminal_whole_card_in(card);
+        if let Some(services) = self.terminal.services() {
+            return services.output_card(card);
+        }
         let Some(tab) = self.terminal.tab().filter(|t| t.pane_count() > 1) else {
             return card;
         };
@@ -197,7 +200,9 @@ impl App {
                 let group = &mut t.groups[at];
                 group.tabs.get_mut(group.active)
             };
-            let Some(tab) = tab else { continue };
+            let Some(tab) = tab.and_then(TermTab::output_terminal_mut) else {
+                continue;
+            };
             let mut settle = |tab: &mut TermTab| {
                 if let Some(at) = tab.settle.map(|at| at + SETTLE) {
                     if now < at {
@@ -297,55 +302,18 @@ impl App {
     pub(in crate::app) fn restart_terminal_tab(&mut self) {
         // 正在改的名字先定下来：重开以后标签换了编号，输入框找不到它了。
         self.finish_terminal_rename(true);
-        // 重开以后标签换了编号，原来的诊断没有归属。
-        if self.terminal.crashed {
-            self.clear_run_problems();
+        if self.terminal.services().is_some() {
+            self.press_service(services::ServiceHit::Start, false);
+            return;
         }
-        let t = &mut self.terminal;
-        if t.crashed {
-            t.crashed = false;
-            // 重开以后还看着原来看的那一个，各标签回到原来的那一栏。运行配置的标签不重开，
-            // 程序由用户决定是否再次运行。
-            let focused = t.tab().map(|tab| tab.id);
-            let (mut wanted, mut columns, mut active) = (Vec::new(), Vec::new(), 0);
-            for at in 0..t.group_count() {
-                let tabs = match t.groups.get_mut(at) {
-                    Some(group) if at != t.group_at => {
-                        group.active = 0;
-                        std::mem::take(&mut group.tabs)
-                    }
-                    _ => std::mem::take(&mut t.tabs),
-                };
-                for tab in tabs.into_iter().filter(|tab| tab.run.is_none()) {
-                    if Some(tab.id) == focused {
-                        active = wanted.len();
-                    }
-                    columns.push(at);
-                    wanted.push(tab);
-                }
-            }
-            t.want_active = Some(active);
-            t.want_names = wanted.iter().map(|tab| tab.name.clone()).collect();
-            t.want_shells = wanted.iter().map(|tab| tab.shell.clone()).collect();
-            // 辅助进程意外退出时没来得及保存：重开的终端另起文件名，不写回旧的输出。
-            t.want_outputs.clear();
-            t.want_into.clear();
-            t.want_editor.clear();
-            t.want_groups = if t.groups.is_empty() {
-                Vec::new()
-            } else {
-                columns
-            };
-            t.want = wanted.into_iter().map(|tab| tab.cwd).collect();
-            if t.want.is_empty() {
-                t.want.push(Vec::new());
-            }
-            t.active = 0;
+        if self.terminal.crashed {
+            self.restart_terminal_after_crash();
             self.start_terminal();
             self.relayout();
             self.request_redraw();
             return;
         }
+        let t = &mut self.terminal;
         let index = t.active;
         let count = t.tabs.len();
         let Some(tab) = t.tabs.get(index) else {
@@ -378,10 +346,60 @@ impl App {
         }
     }
 
+    /// 辅助进程退出后重建普通终端，保留「运行配置」标签的布局和选择。
+    pub(super) fn restart_terminal_after_crash(&mut self) {
+        self.clear_run_problems();
+        let t = &mut self.terminal;
+        t.crashed = false;
+        // 重开以后还看着原来看的那一个，各标签回到原来的那一栏。运行配置的标签不重开，
+        // 程序由用户决定是否再次运行。
+        let focused = t.active_tab().map(|tab| tab.id);
+        let (mut wanted, mut columns, mut active) = (Vec::new(), Vec::new(), 0);
+        for at in 0..t.group_count() {
+            let tabs = match t.groups.get_mut(at) {
+                Some(group) if at != t.group_at => {
+                    group.active = 0;
+                    std::mem::take(&mut group.tabs)
+                }
+                _ => std::mem::take(&mut t.tabs),
+            };
+            for mut tab in tabs.into_iter().filter(|tab| tab.run.is_none()) {
+                if let Some(services) = &mut tab.services {
+                    services.outputs.clear();
+                    t.place_tab(at, tab, None);
+                    continue;
+                }
+                if Some(tab.id) == focused {
+                    active = wanted.len();
+                }
+                columns.push(at);
+                wanted.push(tab);
+            }
+        }
+        t.want_active = Some(active);
+        t.want_names = wanted.iter().map(|tab| tab.name.clone()).collect();
+        t.want_shells = wanted.iter().map(|tab| tab.shell.clone()).collect();
+        // 辅助进程意外退出时没来得及保存：重开的终端另起文件名，不写回旧的输出。
+        t.want_outputs.clear();
+        t.want_into.clear();
+        t.want_editor.clear();
+        t.want_groups = if t.groups.is_empty() {
+            Vec::new()
+        } else {
+            columns
+        };
+        t.want = wanted.into_iter().map(|tab| tab.cwd).collect();
+        if t.want.is_empty() && t.tab_count() == 0 {
+            t.want.push(Vec::new());
+        }
+        t.active = 0;
+    }
+
     /// 关掉终端模块：辅助进程连同里面的 shell 一起结束，面板收起。
     ///
     /// 保留面板高度和检测到的 shell；后者与面板无关，设置中的「默认 Shell」菜单仍需列出。
     pub(crate) fn stop_terminal(&mut self) {
+        self.terminal.stop_service_processes();
         self.clear_run_problems();
         let documents: Vec<_> = self
             .terminal
@@ -450,7 +468,7 @@ impl App {
         let moving = self.terminal_layout_moving();
         let t = &mut self.terminal;
         let client = t.client.as_ref()?;
-        let tab = t.tabs.get_mut(t.active)?;
+        let tab = t.tabs.get_mut(t.active)?.output_terminal_mut()?;
         let mut due = None;
         let mut resize = |tab: &mut TermTab| {
             let size = (sizes.iter())
@@ -504,7 +522,12 @@ impl App {
                 .iter()
                 .any(|group| group.editor.is_some())
                 || self.terminal.want_editor.iter().any(Option::is_some));
-        if !shown && !editor_waiting {
+        let service_waiting = self
+            .terminal
+            .run_queue
+            .iter()
+            .any(|start| start.owner.is_some());
+        if !shown && !editor_waiting && !service_waiting {
             return;
         }
         // 临时换进了别的栏：标签要建在正在用的一栏里，换回来以后再排。
@@ -534,7 +557,20 @@ impl App {
         let slack = self.terminal_slack();
         // 要建新标签：建好以后看的是别的标签，原来那个先失去焦点（1004）。
         let waiting = !self.terminal.want.is_empty() || !self.terminal.run_queue.is_empty();
-        if self.terminal.error.is_none() && waiting {
+        let replacing = self.terminal.tab().map(|tab| tab.id).is_some_and(|id| {
+            self.terminal
+                .run_queue
+                .iter()
+                .any(|start| start.replaces == Some(id))
+        });
+        let external = self
+            .terminal
+            .run_queue
+            .iter()
+            .any(|start| start.owner.is_none());
+        if self.terminal.error.is_none()
+            && (!self.terminal.want.is_empty() || external || replacing)
+        {
             self.blur_terminal_tab();
         }
         let geometry = if waiting {
@@ -558,6 +594,22 @@ impl App {
         let prompt = self.config.terminal_prompt != Some(false);
         let git_editor = self.config.terminal_git_editor == Some(true);
         let outputs_dir = self.terminal_outputs_dir();
+        let service_size = self
+            .terminal
+            .run_queue
+            .iter()
+            .find_map(|start| start.owner)
+            .and_then(|owner| {
+                let at = self.terminal.group_of(owner)?;
+                self.with_terminal_group(at, |app| {
+                    let services = app.terminal.services_owner(owner)?.services.as_ref()?;
+                    let card = services.output_card(app.terminal_whole_card());
+                    Some((
+                        app.grid_size(card),
+                        grid_slack(card, app.fonts.terminal_line_height),
+                    ))
+                })
+            });
         let t = &mut self.terminal;
         // 先拿出来：建标签时要改各栏，最后放回去。
         let Some(owned) = t.client.take() else {
@@ -700,6 +752,7 @@ impl App {
             t.drop_empty_groups();
         }
         let mut replaced = Vec::new();
+        let mut retired_services = Vec::new();
         if t.error.is_none() {
             let group = t.last_dock_group(Dock::Primary).unwrap_or(0);
             let (size, slack) = geometry
@@ -708,6 +761,15 @@ impl App {
                 .flatten()
                 .unwrap_or((size, slack));
             for start in std::mem::take(&mut t.run_queue) {
+                let owner_group = start.owner.and_then(|id| t.group_of(id));
+                if start.owner.is_some() && owner_group.is_none() {
+                    continue;
+                }
+                let (size, slack) = if owner_group.is_some() {
+                    service_size.unwrap_or((size, slack))
+                } else {
+                    (size, slack)
+                };
                 t.next_id = t.next_id.wrapping_add(1);
                 let id = t.next_id;
                 client.send(&ToHelper::Spawn {
@@ -728,9 +790,28 @@ impl App {
                 tab.slack = slack;
                 tab.name = start.label;
                 tab.run = Some(start.entry);
-                t.place_tab(group, tab, None);
-                t.focus_sent = false;
-                replaced.extend(start.replaces.map(|old| (id, old)));
+                if let (Some(owner), Some(at)) = (start.owner, owner_group) {
+                    let tabs = match t.groups.get_mut(at) {
+                        Some(group) if at != t.group_at => &mut group.tabs,
+                        _ => &mut t.tabs,
+                    };
+                    if let Some(services) = tabs
+                        .iter_mut()
+                        .find(|tab| tab.id == owner)
+                        .and_then(|tab| tab.services.as_mut())
+                    {
+                        if let Some(old) = start.replaces {
+                            client.send(&ToHelper::Close { tab: old });
+                            services.outputs.retain(|tab| tab.id != old);
+                            retired_services.push(old);
+                        }
+                        services.outputs.push(tab);
+                    }
+                } else {
+                    t.place_tab(group, tab, None);
+                    t.focus_sent = false;
+                    replaced.extend(start.replaces.map(|old| (id, old)));
+                }
             }
         }
         t.client = Some(owned);
@@ -738,6 +819,9 @@ impl App {
             self.move_terminal_tab_to_editor(id, drop);
         }
         self.retire_run_tabs(replaced);
+        for id in retired_services {
+            self.forget_terminal_tab(id);
+        }
         self.drop_other_tab_state();
         self.fetch_terminal_history();
     }
@@ -745,7 +829,7 @@ impl App {
     /// 往上翻着、缺历史行时向辅助进程要。
     pub(super) fn fetch_terminal_history(&mut self) {
         let t = &mut self.terminal;
-        let Some(tab) = t.tabs.get_mut(t.active) else {
+        let Some(tab) = t.tab_mut() else {
             return;
         };
         let Some(range) = tab.missing() else {
@@ -925,7 +1009,7 @@ impl App {
                 }
                 // 只接受正在看的标签写剪贴板：看不见的标签里的输出不能在用户不知情时改写它。
                 Event::Clipboard(text) => {
-                    if t.group_shown(t.group_at) && t.index_of(id) == Some(t.active) {
+                    if t.active_terminal_seen(id) {
                         self.set_clipboard(text, false);
                     }
                 }
@@ -973,6 +1057,10 @@ impl App {
                 }
             }
             FromHelper::Exited { tab: id, code } => {
+                let owner = t.index_of(id).and_then(|index| {
+                    let tab = &t.tabs[index];
+                    tab.services.is_some().then_some(tab.id)
+                });
                 let mut again = None;
                 self.run_tab_exited(id, code);
                 let t = &mut self.terminal;
@@ -983,7 +1071,7 @@ impl App {
                     }
                 }
                 if let Some(config) = again {
-                    self.start_run(config);
+                    self.start_run_in(config, owner);
                     return;
                 }
                 // shell 正常退出（`exit`、⌃D）时关掉标签，不留一个等回车的空标签；异常退出的
@@ -997,7 +1085,7 @@ impl App {
             }
             FromHelper::Disconnected { tab: id } => {
                 // 面板保存、在看别的标签时看不到标签栏上的说明：提示一声，标签上留红点。
-                let seen = t.group_shown(t.group_at) && t.index_of(id) == Some(t.active);
+                let seen = t.active_terminal_seen(id);
                 if let Some(tab) = t.by_id(id) {
                     tab.ended = Some(TabEnd::Disconnected);
                     if !seen {

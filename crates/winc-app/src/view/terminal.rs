@@ -9,6 +9,7 @@
 mod grid;
 mod list;
 mod powerline;
+mod services;
 mod tabs;
 
 use grid::*;
@@ -280,6 +281,11 @@ fn draw_panes(app: &mut App, frame: &mut Frame<'_>) {
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let focused = app.focus == Focus::Terminal && !app.panes.drawing_background;
+    if app.terminal.services().is_some() {
+        services::draw_services(app, frame);
+        draw_content(app, frame, focused && !app.terminal.borrowed());
+        return;
+    }
     // 拆分过的标签：先画不在前台的终端，最后画前台的。
     let count = app.terminal.tab().map_or(1, |t| t.pane_count());
     let at = app.terminal.tab().map_or(0, |t| t.pane_at());
@@ -724,8 +730,8 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     let reopen_shown = shown_aux == Some(crate::app::AuxTab::Result(None));
     let fold_shown =
         shown_aux == Some(crate::app::AuxTab::Outline) && !app.panels.outline.items.is_empty();
-    // 能选的 shell 不止一个时，「+」右边是选 shell 的按钮。
-    let shell_menu = !aux && app.terminal_shell_list().len() > 1;
+    // 「+」右边的菜单也能打开「运行配置」标签。
+    let shell_menu = !aux;
     let tabs = match vertical {
         true => 0.0,
         false => TABS_KEPT + slot * f32::from(u8::from(shell_menu)),
@@ -744,8 +750,8 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     let maximize = next(kept >= 1);
     let editor = next(!aux && kept >= 2);
     let split = match actions {
-        true => next(!aux && kept >= 3),
-        false => Some(hide),
+        true => next(!aux && kept >= 3 && app.terminal.services().is_none()),
+        false => app.terminal.services().is_none().then_some(hide),
     };
     let tools_x = split.map_or(x, |split| split.x);
     // 显示「搜索」标签时最左边的按钮是「在对话框中打开」，显示大纲时是「全部展开」「全部折叠」。
@@ -828,7 +834,7 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     }
 
     if let Some(editor) = editor {
-        let enabled = app.terminal.tab().is_some();
+        let enabled = app.terminal.active_tab().is_some();
         let hovered = enabled && app.pointer.hover == Hover::TerminalHeader(HeaderHit::Editor);
         draw_button(frame, p, editor, header, hovered, false);
         let color = if enabled { p.text_muted } else { p.text_dim };

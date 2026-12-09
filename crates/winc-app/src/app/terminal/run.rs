@@ -53,7 +53,7 @@ pub(crate) struct RunEntry {
 
 impl RunEntry {
     /// 是否是同一个配置：所属目录和名字相同（内容可能已经改了）。
-    fn same(&self, folder: &Path, name: &str) -> bool {
+    pub(super) fn same(&self, folder: &Path, name: &str) -> bool {
         self.folder == folder && self.config.name == name
     }
 }
@@ -166,6 +166,8 @@ pub(super) struct RunStart {
     pub(super) label: String,
     /// 启动后替换的旧标签（编号）。
     pub(super) replaces: Option<u16>,
+    /// 外层「运行配置」标签编号；为空时输出仍是普通的面板标签。
+    pub(super) owner: Option<u16>,
 }
 
 /// 运行命令行用的 shell 属于哪一类：决定启动参数和引号规则。
@@ -307,7 +309,7 @@ impl App {
 
     /// 同 [`App::reload_run_configs`]，配置读好换上后在界面线程上调用 `after`；期间换了目录时
     /// 不调用。
-    fn reload_run_configs_then(&mut self, after: impl FnOnce(&mut App) + 'static) {
+    pub(super) fn reload_run_configs_then(&mut self, after: impl FnOnce(&mut App) + 'static) {
         self.run.loads += 1;
         self.run.after.push(Box::new(after));
         let load = self.run.loads;
@@ -355,6 +357,7 @@ impl App {
     fn run_configs_loaded(&mut self, list: Vec<RunEntry>, problems: Vec<String>) {
         let changed = self.run.list != list;
         self.run.list = list;
+        self.sync_services_selection();
         if self.run.problems != problems {
             if let Some(problem) = problems.first() {
                 self.notify(NoticeKind::Error, problem.clone());
@@ -383,6 +386,7 @@ impl App {
             .map(|(name, folder)| (folder, name));
         self.run.problems.clear();
         self.run.list.clear();
+        self.sync_services_selection();
         self.run.after.clear();
         self.reload_run_configs();
     }
@@ -457,12 +461,17 @@ impl App {
             self.edit_run_configs();
             return;
         };
+        self.confirm_run(entry, None);
+    }
+
+    /// 两个运行入口共用同一份命令确认记录。
+    pub(super) fn confirm_run(&mut self, entry: RunEntry, owner: Option<u16>) {
         let config = &entry.config;
         let key = trust_key(&entry.folder, config);
         let trusted = self.state.command_approved(&key, &config.approval());
         // 没有窗口（测试）时无法询问，也不会有用户的操作触发运行。
         if trusted || self.window.handle.is_none() {
-            self.start_run(entry);
+            self.start_run_in(entry, owner);
             return;
         }
         let label = self.run.label(&entry);
@@ -490,23 +499,31 @@ impl App {
             AlertButton::cancel(t!("common-cancel")),
         ];
         self.show_alert(&message, &detail, buttons, None, move |index, _| {
-            (index == 0).then(|| UserEvent::RunApproved(Box::new(entry.clone())))
+            (index == 0).then(|| UserEvent::RunApproved(Box::new(entry.clone()), owner))
         });
     }
 
     /// 确认框上同意运行 `entry`：记下来，内容不变时不再询问。
-    pub(crate) fn approved_run(&mut self, entry: RunEntry) {
+    pub(crate) fn approved_run(&mut self, entry: RunEntry, owner: Option<u16>) {
         let key = trust_key(&entry.folder, &entry.config);
         let approval = entry.config.approval();
         self.update_state(move |state| state.approve_command_only(&key, &approval));
-        self.start_run(entry);
+        self.start_run_in(entry, owner);
+    }
+
+    pub(super) fn start_run_in(&mut self, entry: RunEntry, owner: Option<u16>) {
+        if let Some(owner) = owner {
+            self.start_service(owner, entry);
+        } else {
+            self.start_run(entry);
+        }
     }
 
     /// 启动 `entry`：还在运行时先停止，退出后再启动；已退出的标签被新标签替换。
     pub(in crate::app) fn start_run(&mut self, entry: RunEntry) {
         // 辅助进程退出了：先恢复其他标签，运行配置的旧标签随之消失。
         if self.terminal.crashed {
-            self.restart_terminal_tab();
+            self.restart_terminal_after_crash();
         }
         // 这个配置的标签在别的栏里：改用那一栏，在原来的标签里重新运行。
         let (folder, name) = (&entry.folder, &entry.config.name);
@@ -532,6 +549,11 @@ impl App {
             self.reveal_run_panel();
             return;
         }
+        self.queue_run(entry, None, old.map(|(_, id, _)| id));
+        self.reveal_run_panel();
+    }
+
+    pub(super) fn queue_run(&mut self, entry: RunEntry, owner: Option<u16>, replaces: Option<u16>) {
         // 运行配置不经过交互式 shell 的集成脚本，不涉及 Python 环境的加载。
         let prompt = self.config.terminal_prompt != Some(false);
         let env = environment(prompt, &super::python::TermPython::Found, false);
@@ -546,9 +568,9 @@ impl App {
             env,
             banner,
             label,
-            replaces: old.map(|(_, id, _)| id),
+            replaces,
+            owner,
         });
-        self.reveal_run_panel();
     }
 
     /// 显示终端面板并启动辅助进程。焦点留在原处，不打断正在进行的编辑。
@@ -610,7 +632,7 @@ impl App {
     }
 
     /// 打开的目录在远端主机上时提示没有运行配置并返回 `true`：配置中的命令只在本机的终端里运行。
-    fn remote_has_no_run_configs(&mut self) -> bool {
+    pub(super) fn remote_has_no_run_configs(&mut self) -> bool {
         let remote = self.editor.root().is_some_and(winc_backend::is_remote);
         if remote {
             self.notify(NoticeKind::Warning, t!("terminal-run-remote"));
@@ -621,10 +643,14 @@ impl App {
     /// 打开当前配置所属目录（没有配置时是打开的目录）的运行配置文件，不存在时先用示例新建：这是
     /// 唯一往项目里写文件的地方，由用户的操作触发。
     pub(in crate::app) fn edit_run_configs(&mut self) {
+        let current = self.run.current().map(|entry| entry.folder.clone());
+        self.edit_run_configs_in(current);
+    }
+
+    pub(super) fn edit_run_configs_in(&mut self, current: Option<PathBuf>) {
         if self.remote_has_no_run_configs() {
             return;
         }
-        let current = self.run.current().map(|entry| entry.folder.clone());
         let Some(folder) = current.or_else(|| self.editor.root().map(Path::to_path_buf)) else {
             return;
         };
@@ -679,7 +705,7 @@ impl App {
     /// 编号是 `id` 的运行配置标签的程序退出了：不在眼前时用标签上的小点提醒，失败时再提示一声。
     pub(super) fn run_tab_exited(&mut self, id: u16, code: i32) {
         let t = &mut self.terminal;
-        let seen = t.group_shown(t.group_at) && t.index_of(id) == Some(t.active);
+        let seen = t.active_terminal_seen(id);
         let Some(tab) = t.by_id(id).filter(|tab| !tab.stopped && !seen) else {
             return;
         };

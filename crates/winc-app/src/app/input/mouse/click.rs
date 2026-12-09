@@ -545,6 +545,10 @@ impl App {
             Target::TerminalHeader(crate::app::terminal::HeaderHit::Run(button)) => {
                 self.press_run_button(button);
             }
+            Target::TerminalHeader(crate::app::terminal::HeaderHit::Service(hit)) => {
+                let double = self.click_count(x, y) == 2;
+                self.press_service(hit, double);
+            }
             Target::TerminalHeader(hit) => {
                 use crate::app::terminal::HeaderHit;
                 if matches!(hit, HeaderHit::Tab(_) | HeaderHit::New)
@@ -597,7 +601,7 @@ impl App {
                     HeaderHit::Hide => self.collapse_terminal_dock(),
                     HeaderHit::Editor => self.move_terminal_to_editor(),
                     HeaderHit::Panel => self.move_terminal_to_panel(),
-                    HeaderHit::Run(_) | HeaderHit::Find(_) => {}
+                    HeaderHit::Run(_) | HeaderHit::Find(_) | HeaderHit::Service(_) => {}
                 }
             }
             Target::TerminalGroupSplit(index) if self.click_count(x, y) >= 2 => {

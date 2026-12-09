@@ -922,9 +922,16 @@ impl App {
                 }
                 entries
             }
-            MenuTarget::TerminalShells => (0..self.terminal_shell_list().len())
-                .map(|i| MenuEntry::Item(MenuCommand::NewTerminalShell(i), true))
-                .collect(),
+            MenuTarget::TerminalShells => {
+                let mut entries: Vec<_> = (0..self.terminal_shell_list().len())
+                    .map(|i| MenuEntry::Item(MenuCommand::NewTerminalShell(i), true))
+                    .collect();
+                if !entries.is_empty() {
+                    entries.push(MenuEntry::Separator);
+                }
+                entries.push(MenuEntry::Item(MenuCommand::OpenRunServices, true));
+                entries
+            }
             MenuTarget::StatusPlaces(_) => self.location_menu(),
             MenuTarget::RebaseAction(_) => (crate::app::git::rebase::REBASE_ACTIONS.iter())
                 .map(|&action| MenuEntry::Item(MenuCommand::RebaseAction(action), true))

@@ -41,7 +41,7 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
         .collect();
     let total = (offsets[count] - LIST_GAP).max(0.0);
     // 前台终端换了（切换标签、在组里换终端）时把它那一行滚进视野。
-    let current = app.terminal.tab().map(|tab| (tab.id, count, area.h));
+    let current = app.terminal.active_tab().map(|tab| (tab.id, count, area.h));
     let active = app.terminal.active;
     let focused_row = (app.terminal.tab())
         .filter(|tab| tab.pane_count() > 1)
@@ -86,18 +86,10 @@ fn draw_new(app: &mut App, frame: &mut Frame<'_>, list: Rect, clip: Rect) {
         (list.w - TAB_GAP * 2.0).max(0.0),
         TREE_ROW,
     );
-    let shell_menu = app.terminal_shell_list().len() > 1;
     let group = row;
-    let menu = shell_menu.then(|| {
-        let width = BUTTON.min(group.w);
-        Rect::new(group.right() - width, group.y, width, group.h)
-    });
-    let new = Rect::new(
-        group.x,
-        group.y,
-        menu.map_or(group.w, |menu| menu.x - group.x),
-        group.h,
-    );
+    let width = BUTTON.min(group.w);
+    let menu = Rect::new(group.right() - width, group.y, width, group.h);
+    let new = Rect::new(group.x, group.y, menu.x - group.x, group.h);
     let hovered = matches!(
         app.pointer.hover,
         Hover::TerminalHeader(HeaderHit::New | HeaderHit::ShellMenu)
@@ -132,7 +124,7 @@ fn draw_new(app: &mut App, frame: &mut Frame<'_>, list: Rect, clip: Rect) {
     app.hits
         .terminal
         .push((new.intersect(clip), HeaderHit::New));
-    if let Some(menu) = menu {
+    {
         if hovered || open {
             frame.rect_clipped(
                 Rect::new(menu.x, menu.y + TAB_GAP, 1.0, menu.h - TAB_GAP * 2.0),

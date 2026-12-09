@@ -24,6 +24,7 @@ mod problems;
 pub(crate) mod python;
 mod remote_open;
 pub(crate) mod run;
+pub(crate) mod services;
 mod session;
 pub(crate) mod shells;
 mod shortcuts;
@@ -162,6 +163,8 @@ pub(crate) enum HeaderHit {
     Split,
     /// 运行配置的按钮。
     Run(run::RunButton),
+    /// 「运行配置」标签内的控件。
+    Service(services::ServiceHit),
     /// 查找条的一部分。
     Find(FindPart),
 }
@@ -284,14 +287,19 @@ pub(crate) struct TerminalPanel {
 }
 
 impl TerminalPanel {
-    /// 正在看的标签。
-    pub fn tab(&self) -> Option<&TermTab> {
+    /// 外层标签，供移动、关闭等布局操作使用。
+    pub(crate) fn active_tab(&self) -> Option<&TermTab> {
         self.tabs.get(self.active)
+    }
+
+    /// 正在看的终端；运行配置标签内则是当前选中的输出。
+    pub fn tab(&self) -> Option<&TermTab> {
+        self.active_tab()?.output_terminal()
     }
 
     /// 正在看的标签，可变引用。
     pub fn tab_mut(&mut self) -> Option<&mut TermTab> {
-        self.tabs.get_mut(self.active)
+        self.tabs.get_mut(self.active)?.output_terminal_mut()
     }
 
     /// 返回面板之外也可见的状态和标签栏内容的摘要，用于判断一批消息是否改变了界面。
@@ -315,6 +323,11 @@ impl TerminalPanel {
                 tab.group_mark().hash(&mut hasher);
                 if self.group_shown(at) || self.editor_at(at).is_some() {
                     (tab.id, tab.label(), tab.ended).hash(&mut hasher);
+                    if let Some(services) = &tab.services {
+                        for output in &services.outputs {
+                            (output.id, output.ended).hash(&mut hasher);
+                        }
+                    }
                 }
             }
         }
@@ -346,7 +359,15 @@ impl TerminalPanel {
 
     /// 编号为 `id` 的终端所在的标签（含拆分出的终端）。
     fn index_of(&self, id: u16) -> Option<usize> {
-        (self.tabs.iter()).position(|t| t.panes().any(|pane| pane.id == id))
+        self.tabs.iter().position(|t| t.contains_terminal(id))
+    }
+
+    /// 当前可见的标签是否展示这个终端的输出（包括普通标签的拆分）。
+    fn active_terminal_seen(&self, id: u16) -> bool {
+        self.group_shown(self.group_at)
+            && self
+                .tab()
+                .is_some_and(|tab| tab.panes().any(|pane| pane.id == id))
     }
 
     /// 编号为 `id` 的终端，可以是拆分出的。
@@ -355,6 +376,9 @@ impl TerminalPanel {
         let tab = &mut self.tabs[index];
         if tab.id == id {
             return Some(tab);
+        }
+        if let Some(services) = &mut tab.services {
+            return services.outputs.iter_mut().find(|tab| tab.id == id);
         }
         let split = tab.split.as_mut()?;
         split.others.iter_mut().find(|t| t.id == id)
@@ -374,6 +398,13 @@ impl TerminalPanel {
     /// 以及标签是否整个没了。
     pub(crate) fn remove_terminal(&mut self, id: u16) -> Option<(usize, bool)> {
         let index = self.index_of(id)?;
+        let tab = &mut self.tabs[index];
+        if tab.id != id
+            && let Some(services) = &mut tab.services
+        {
+            services.outputs.retain(|tab| tab.id != id);
+            return Some((index, false));
+        }
         let (mut all, at) = self.take_group(index);
         let pos = all.iter().position(|t| t.id == id)?;
         all.remove(pos);
@@ -387,6 +418,30 @@ impl TerminalPanel {
         };
         self.put_group(index, all, at);
         Some((index, false))
+    }
+
+    fn stop_service_processes(&self) {
+        if let Some(client) = &self.client {
+            for services in self.all_tabs().filter_map(|tab| tab.services.as_deref()) {
+                services.stop_all(client);
+            }
+        }
+    }
+
+    /// 最后一个实际终端关掉时放掉连接；空的「运行配置」标签可以继续留在界面上。
+    fn release_unused_terminal_helper(&mut self) {
+        if self.want.is_empty()
+            && self.run_queue.is_empty()
+            && self
+                .all_tabs()
+                .flat_map(TermTab::terminals)
+                .next()
+                .is_none()
+        {
+            self.client = None;
+            self.ready = false;
+            self.crashed = false;
+        }
     }
 
     /// 向辅助进程要 `tab` 的历史行 `range`，记下要来干什么。
@@ -599,7 +654,8 @@ impl App {
     pub(super) fn close_all_terminal_tabs(&mut self) {
         let t = &mut self.terminal;
         let documents: Vec<_> = t.groups.iter().filter_map(|group| group.editor).collect();
-        let all: Vec<(u16, bool)> = (t.all_tabs().flat_map(TermTab::panes))
+        t.stop_service_processes();
+        let all: Vec<(u16, bool)> = (t.all_tabs().flat_map(TermTab::terminals))
             .map(|tab| (tab.id, tab.output.is_some()))
             .collect();
         if let Some(client) = &t.client {
@@ -625,6 +681,7 @@ impl App {
         t.want_into.clear();
         t.want_editor.clear();
         t.want_active = None;
+        t.run_queue.clear();
         t.active = 0;
         t.client = None;
         t.ready = false;
@@ -661,13 +718,13 @@ impl App {
     /// 是否已连接辅助进程且当前标签已创建，此时可以向终端写入。
     pub(crate) fn terminal_ready(&self) -> bool {
         let t = &self.terminal;
-        t.client.is_some() && t.tabs.get(t.active).is_some()
+        t.client.is_some() && t.tab().is_some()
     }
 
     /// 终端中是否有程序在运行、关闭前需要确认；设置中关闭了确认（`terminal.confirmClose`）时为假。
     pub(crate) fn terminal_busy(&self) -> bool {
         self.config.terminal_confirm_close != Some(false)
-            && (self.terminal.all_tabs().flat_map(TermTab::panes)).any(|t| t.busy().is_some())
+            && (self.terminal.all_tabs().flat_map(TermTab::terminals)).any(|t| t.busy().is_some())
     }
 
     /// 退出、关闭窗口、换目录或关闭目录（`request`）前，终端中仍有程序在运行时先确认
@@ -682,7 +739,7 @@ impl App {
         if self.config.terminal_confirm_close == Some(false) {
             return false;
         }
-        let busy: Vec<&str> = (self.terminal.all_tabs().flat_map(TermTab::panes))
+        let busy: Vec<&str> = (self.terminal.all_tabs().flat_map(TermTab::terminals))
             .filter(|tab| match &request {
                 CloseRequest::Tabs(ids) => self
                     .terminal
@@ -775,7 +832,7 @@ impl App {
     pub(super) fn new_terminal_tab_with(&mut self, cwd: Vec<u8>, shell: Option<String>) {
         // 辅助进程退出了：先恢复原有标签，否则新标签会被当作已退出的标签显示。
         if self.terminal.crashed {
-            self.restart_terminal_tab();
+            self.restart_terminal_after_crash();
         }
         if self.terminal.split_into.is_none()
             && (self.terminal_in_editor() || !self.focus.in_terminal())
@@ -847,12 +904,16 @@ impl App {
         let Some(tab) = self.terminal.tabs.get(index) else {
             return;
         };
-        let busy = tab.panes().find_map(TermTab::busy).map(str::to_owned);
+        let busy = tab.terminals().find_map(TermTab::busy).map(str::to_owned);
         self.confirm_terminal_close(tab.id, busy, true);
     }
 
     /// 关掉当前标签里前台的那个终端（⌘W、终端里的菜单）；标签里只有它时标签也关掉。
     pub(super) fn close_terminal_pane(&mut self) {
+        if self.terminal.services().is_some() {
+            self.close_terminal_tab(self.terminal.active);
+            return;
+        }
         let Some(tab) = self.terminal.tab() else {
             return;
         };
@@ -895,6 +956,10 @@ impl App {
         let Some(tab) = self.terminal.tabs.get(index) else {
             return;
         };
+        if tab.services.is_some() {
+            self.close_terminal_now(tab.id);
+            return;
+        }
         let ids: Vec<u16> = tab.panes().map(|pane| pane.id).collect();
         for id in ids {
             self.close_terminal_now(id);
@@ -909,10 +974,24 @@ impl App {
             return;
         };
         let editor = self.terminal.editor_document();
-        if self.terminal.tabs[index].pane_count() == 1 {
+        let outer = &self.terminal.tabs[index];
+        let services = outer.services.as_ref().filter(|_| outer.id == id);
+        let outputs: Vec<_> = services
+            .into_iter()
+            .flat_map(|s| &s.outputs)
+            .map(|tab| tab.id)
+            .collect();
+        let virtual_tab = services.is_some();
+        if let (Some(services), Some(client)) = (services, &self.terminal.client) {
+            services.stop_all(client);
+        }
+        if outer.pane_count() == 1 && (outer.services.is_none() || virtual_tab) {
             self.animate_terminal_close(index);
         }
         let t = &mut self.terminal;
+        if virtual_tab {
+            t.run_queue.retain(|start| start.owner != Some(id));
+        }
         let saved = t.by_id(id).is_some_and(|tab| tab.output.is_some());
         let Some((index, gone)) = t.remove_terminal(id) else {
             return;
@@ -925,18 +1004,22 @@ impl App {
                     save: false,
                 });
             }
-            client.send(&ToHelper::Close { tab: id });
+            if !virtual_tab {
+                client.send(&ToHelper::Close { tab: id });
+            }
+            for &tab in &outputs {
+                client.send(&ToHelper::Close { tab });
+            }
         }
         // 最后一个关掉了（也没有等着建的）：辅助进程自己会退出，连接马上放掉（关掉它的
         // stdin）。之后新建的标签由下一个辅助进程建，不发给正在退出的这一个（发了也收不到，
         // 还会被当成辅助进程中止）。
         let last = t.tab_count() == 0 && t.want.is_empty() && t.run_queue.is_empty();
-        if last {
-            t.client = None;
-            t.ready = false;
-            t.crashed = false;
-        }
+        t.release_unused_terminal_helper();
         self.forget_terminal_tab(id);
+        for output in outputs {
+            self.forget_terminal_tab(output);
+        }
         let t = &mut self.terminal;
         if gone && (t.active > index || t.active >= t.tabs.len()) {
             t.active = t.active.saturating_sub(1);
@@ -1000,12 +1083,18 @@ impl App {
     /// 切到第 `index` 个标签。
     pub(super) fn activate_terminal_tab(&mut self, index: usize) {
         if index < self.terminal.tabs.len() {
+            let services_changed = index != self.terminal.active
+                && (self.terminal.services().is_some()
+                    || self.terminal.tabs[index].services.is_some());
             if index != self.terminal.active {
                 self.blur_terminal_tab();
             }
             self.terminal.active = index;
             self.terminal.tabs[index].mark_seen();
             self.terminal_activated();
+            if services_changed {
+                self.relayout();
+            }
             self.request_redraw();
         }
     }
@@ -1052,7 +1141,7 @@ impl App {
         }
         // 面板开着时正在看的标签就在眼前，未读点不需要保留。
         if t.group_shown(t.group_at)
-            && let Some(tab) = t.tabs.get_mut(t.active)
+            && let Some(tab) = t.tab_mut()
         {
             tab.mark_seen();
         }
@@ -1062,7 +1151,12 @@ impl App {
     fn terminal_activated(&mut self) {
         self.drop_other_tab_state();
         let t = &mut self.terminal;
-        let (Some(client), Some(tab)) = (&t.client, t.tabs.get_mut(t.active)) else {
+        let (Some(client), Some(tab)) = (
+            &t.client,
+            t.tabs
+                .get_mut(t.active)
+                .and_then(TermTab::output_terminal_mut),
+        ) else {
             return;
         };
         send_credit(client, tab);
@@ -1110,7 +1204,11 @@ impl App {
                 if at == t.group_at || !visible {
                     continue;
                 }
-                if let Some(tab) = group.tabs.get_mut(group.active) {
+                if let Some(tab) = group
+                    .tabs
+                    .get_mut(group.active)
+                    .and_then(TermTab::output_terminal_mut)
+                {
                     send_credit(client, tab);
                 }
             }
@@ -1119,7 +1217,12 @@ impl App {
             self.blur_terminal_tab();
             return;
         }
-        let (Some(client), Some(tab)) = (&t.client, t.tabs.get_mut(t.active)) else {
+        let (Some(client), Some(tab)) = (
+            &t.client,
+            t.tabs
+                .get_mut(t.active)
+                .and_then(TermTab::output_terminal_mut),
+        ) else {
             return;
         };
         send_credit(client, tab);

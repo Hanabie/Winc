@@ -251,7 +251,7 @@ impl App {
         }
         let t = &mut self.terminal;
         if t.group_shown(t.group_at)
-            && let Some(tab) = t.tabs.get_mut(t.active)
+            && let Some(tab) = t.tab_mut()
         {
             tab.mark_seen();
         }

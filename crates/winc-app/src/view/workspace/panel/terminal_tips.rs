@@ -33,6 +33,32 @@ pub(super) fn header_tip(app: &App, hit: HeaderHit) -> Option<(Rect, String)> {
             let rect = app.terminal_hovered_hit(hit)?;
             Some((rect, t!("terminal-shell-select").to_owned()))
         }
+        hit @ HeaderHit::Service(part) => {
+            use crate::app::terminal::services::ServiceHit;
+            let rect = app.terminal_hovered_hit(hit)?;
+            let label = match part {
+                ServiceHit::Edit => t!("cmd-edit-run-configurations"),
+                ServiceHit::Start
+                    if app
+                        .service_entry()
+                        .is_some_and(|entry| app.service_running(entry)) =>
+                {
+                    t!("terminal-run-again")
+                }
+                ServiceHit::Start => t!("terminal-services-start"),
+                ServiceHit::Stop => t!("terminal-services-stop"),
+                ServiceHit::Select(index) => {
+                    let entry = app.run.list.get(index)?;
+                    let status = if app.service_running(entry) {
+                        t!("terminal-services-running")
+                    } else {
+                        t!("terminal-run-stopped")
+                    };
+                    return Some((rect, format!("{} · {status}", app.service_label(entry))));
+                }
+            };
+            Some((rect, label.to_owned()))
+        }
         hit @ HeaderHit::Find(part) => {
             use crate::app::terminal::FindPart;
             let label = match part {

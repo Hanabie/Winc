@@ -305,7 +305,12 @@ impl App {
         // 正在改另一个的名字：先按输入的名字算。面板保存时（命令面板里选的）先打开，不往看不见的
         // 输入框里打字。
         self.finish_terminal_rename(true);
-        if index >= self.terminal.tabs.len() {
+        if self
+            .terminal
+            .tabs
+            .get(index)
+            .is_none_or(|tab| tab.services.is_some())
+        {
             return;
         }
         if !self.terminal.group_shown(self.terminal.group_at) && !self.terminal_in_editor() {

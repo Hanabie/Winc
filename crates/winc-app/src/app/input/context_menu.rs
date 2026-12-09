@@ -230,6 +230,7 @@ pub enum MenuCommand {
     RunSelect(usize),
     /// 用第几个 shell 新建终端。
     NewTerminalShell(usize),
+    OpenRunServices,
     /// 打开运行配置文件。
     RunEdit,
     /// 项目名菜单：最近列表中的目录，参数为列表下标（从 0 起）。
@@ -801,6 +802,7 @@ impl MenuCommand {
             MenuCommand::CloseAll => t!("cmd-close-all-tabs"),
             MenuCommand::RevealInTree => t!("menu-reveal-in-tree"),
             MenuCommand::RunEdit => t!("cmd-edit-run-configurations"),
+            MenuCommand::OpenRunServices => t!("terminal-services"),
             MenuCommand::LspStart => t!("cmd-lsp-start"),
             MenuCommand::LspStop => t!("cmd-lsp-stop"),
             MenuCommand::LspRestart => t!("cmd-lsp-restart"),
