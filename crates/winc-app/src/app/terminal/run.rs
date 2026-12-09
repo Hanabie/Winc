@@ -263,8 +263,16 @@ fn run_launch(
     let mut line = command_line(config, kind);
     let args: Vec<String> = match kind {
         ShellKind::Posix => vec!["-i".into(), "-c".into(), line],
-        ShellKind::PowerShell => vec!["-NoLogo".into(), "-Command".into(), line],
-        ShellKind::Cmd => vec!["/C".into(), line],
+        // Windows ConPTY 默认代码页随系统区域（如中文 Windows 为 936）；运行前切到 UTF-8（65001）
+        // 并统一 PowerShell 控制台编码，避免子进程输出的 UTF-8 中文日志被按 GBK 误解码。
+        ShellKind::PowerShell => vec![
+            "-NoLogo".into(),
+            "-Command".into(),
+            format!(
+                "chcp 65001 > $null; [Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = [System.Text.UTF8Encoding]::new($false); {line}"
+            ),
+        ],
+        ShellKind::Cmd => vec!["/C".into(), format!("chcp 65001 >nul & {line}")],
         ShellKind::Wsl => {
             for (key, value) in config.env.iter().rev() {
                 line.insert_str(0, &format!("export {key}={}; ", quote(value, kind)));

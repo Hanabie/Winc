@@ -101,7 +101,7 @@ fn configured_shells_keep_their_arguments() {
     assert_eq!(texts(&launch.args), ["--norc", "-i", "-c", "cargo run"]);
 }
 
-/// Windows 上默认用 PowerShell，环境变量名不区分大小写。
+/// Windows 上默认用 PowerShell，先切换控制台到 UTF-8（65001），环境变量名不区分大小写。
 #[test]
 fn windows_uses_powershell_and_ignores_variable_case() {
     let env = vec![(b"rust_log".to_vec(), b"old".to_vec())];
@@ -110,9 +110,32 @@ fn windows_uses_powershell_and_ignores_variable_case() {
     assert_eq!(launch.program, None);
     assert_eq!(
         texts(&launch.args),
-        ["-NoLogo", "-Command", "cargo run --release 'a b' 'it''s'"]
+        [
+            "-NoLogo",
+            "-Command",
+            "chcp 65001 > $null; [Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = [System.Text.UTF8Encoding]::new($false); cargo run --release 'a b' 'it''s'"
+        ]
     );
     assert_eq!(env, [(b"RUST_LOG".to_vec(), b"debug info".to_vec())]);
+}
+
+/// Windows 上使用 `cmd.exe` 时也会先切换到代码页 65001（UTF-8）。
+#[test]
+fn windows_cmd_switches_to_utf8_codepage() {
+    let plain = RunConfig {
+        args: Vec::new(),
+        cwd: None,
+        ..config()
+    };
+    let (launch, _) = run_launch(
+        &plain,
+        Path::new(r"C:\p"),
+        Some("cmd.exe"),
+        true,
+        Vec::new(),
+    );
+    assert_eq!(launch.program.as_deref(), Some(&b"cmd.exe"[..]));
+    assert_eq!(texts(&launch.args), ["/C", "chcp 65001 >nul & cargo run"]);
 }
 
 /// `wsl.exe` 里由用户的 shell 执行命令行，环境变量写在命令行中，不改 Windows 一侧的环境。
