@@ -7,6 +7,24 @@
 use super::*;
 
 impl Git {
+    /// 从暂存区移除 `paths` 的跟踪记录（`git rm --cached`），保留工作区中的本地文件。
+    ///
+    /// # Errors
+    ///
+    /// 仓库不受信任，或 `git rm` 启动失败、返回非零退出码时返回说明。
+    pub fn untrack(&self, root: &Path, paths: &[PathBuf]) -> Result<(), String> {
+        self.require_trust(root)?;
+        let cancel = Cancel::default();
+        for batch in path_batches(root, paths) {
+            let mut command = self.command(root);
+            command
+                .args(["rm", "--cached", "--quiet", "--"])
+                .args(batch);
+            self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+        }
+        Ok(())
+    }
+
     /// 把已跟踪的 `paths` 在工作区中恢复为暂存区中的版本（`git restore --worktree`）。
     ///
     /// # Errors

@@ -543,12 +543,15 @@ pub fn commit_file_menu(
 }
 
 /// 返回提交视图里选中了多个文件、右键点在其中一个上时的菜单项：打开（`any_exists`：有还在
-/// 磁盘上的）、暂存、取消暂存、回滚、储藏、复制路径、相对路径和文件名，都作用于选中的各个文件。
-pub fn commit_selection_menu(any_exists: bool) -> Vec<MenuEntry> {
+/// 磁盘上的）、暂存、取消暂存、回滚、储藏、忽略规则（`ignore`）、复制路径、相对路径和文件名，都作用于选中的各个文件。
+pub fn commit_selection_menu(
+    any_exists: bool,
+    ignore: &[crate::app::git::commit::IgnoreKind],
+) -> Vec<MenuEntry> {
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
 
-    vec![
+    let mut menu = vec![
         Item(GitOpenFile, any_exists),
         Separator,
         Item(CommitCheck(true), true),
@@ -556,11 +559,15 @@ pub fn commit_selection_menu(any_exists: bool) -> Vec<MenuEntry> {
         Separator,
         Item(GitRollbackFile, true),
         Item(GitStashFiles, true),
+    ];
+    menu.extend(ignore_menus(ignore));
+    menu.extend([
         Separator,
         Item(CopyPath, true),
         Item(CopyRelativePath, true),
         Item(CopyFileName, true),
-    ]
+    ]);
+    menu
 }
 
 /// 返回全局搜索结果里一行的菜单项：打开（目录行没有）；目录、文件行是复制路径、相对路径、文件名和

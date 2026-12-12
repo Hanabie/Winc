@@ -833,9 +833,10 @@ impl App {
                 shortcut_menu(has_keys, self.shortcut_customized(action))
             }
             MenuTarget::CommitFile(_) if self.commit_multi_selected() => {
-                let any_exists = (self.commit_selection().iter()).any(|path| self.may_exist(path));
-                let mut menu = commit_selection_menu(any_exists);
-                menu.extend(self.changelist_move_menu(&self.commit_selection()));
+                let paths = self.commit_selection();
+                let any_exists = paths.iter().any(|path| self.may_exist(path));
+                let mut menu = commit_selection_menu(any_exists, &self.ignore_kinds_for(&paths));
+                menu.extend(self.changelist_move_menu(&paths));
                 menu
             }
             MenuTarget::CommitFile(path) => {

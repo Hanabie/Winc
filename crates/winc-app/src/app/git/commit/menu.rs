@@ -448,6 +448,7 @@ impl App {
                 MenuCommand::GitRollbackFile => self.confirm_commit_rollback(paths),
                 MenuCommand::GitStashFiles => self.ask_stash_files(paths),
                 MenuCommand::CommitCheck(on) => self.set_commit_checked(&paths, on),
+                MenuCommand::GitIgnore(file, kind) => self.git_ignore_many(paths, file, kind),
                 MenuCommand::CopyPath => self.copy_paths(&paths, false),
                 MenuCommand::CopyRelativePath => self.copy_paths(&paths, true),
                 MenuCommand::CopyFileName => self.copy_file_names(&paths),

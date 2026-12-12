@@ -311,6 +311,12 @@ pub enum UserEvent {
     GitCommit,
     /// 确认框中已确认的回滚：要回滚的文件和回滚的目标。
     GitRollback(Vec<PathBuf>, crate::app::git::commit::RollbackTo),
+    /// 确认框中已确认的加入忽略列表并停止追踪：目标文件、忽略文件与规则范围。
+    GitIgnore(
+        Vec<PathBuf>,
+        winc_editor::git::IgnoreFile,
+        crate::app::git::commit::IgnoreKind,
+    ),
     /// 确认框中已确认的放弃勾上的更改：变更列表中的这些文件。
     GitDiscardChecked(Vec<PathBuf>),
     /// 确认框中确认中止进行中的合并、变基等操作。

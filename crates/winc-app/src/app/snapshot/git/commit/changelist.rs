@@ -465,3 +465,57 @@ fn changelist_group_rollback_only_touches_its_members() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn ignore_menu_supports_multi_selection_and_tracked_files() {
+    use crate::app::git::commit::IgnoreKind;
+    use winc_editor::git::IgnoreFile;
+
+    let Some((mut app, root)) = git_app("git-ignore-multi-tracked") else {
+        return;
+    };
+    app.run_action(Action::ShowCommit);
+    let main = root.join("src/main.rs");
+    let new = root.join("src/new.rs");
+    let extra = root.join("extra.log");
+    std::fs::write(&extra, "log\n").unwrap();
+    app.git_refresh();
+
+    // 多选未跟踪文件时菜单提供加入 .gitignore，执行后一次写入多条规则。
+    app.select_commit_files(vec![new.clone(), extra.clone()]);
+    right_click_file(&mut app, &new);
+    assert!(menu_commands(&app).contains(&(
+        MenuCommand::GitIgnore(IgnoreFile::Gitignore, IgnoreKind::File),
+        true
+    )));
+    app.run_menu_command(MenuCommand::GitIgnore(
+        IgnoreFile::Gitignore,
+        IgnoreKind::File,
+    ));
+    let ignore_file = root.join(".gitignore");
+    git_wait(&mut app, |_| ignore_file.exists());
+    let rules = std::fs::read_to_string(&ignore_file).unwrap();
+    assert!(rules.contains("/src/new.rs"));
+    assert!(rules.contains("/extra.log"));
+
+    // 已跟踪的修改文件也可以右键加入 .gitignore，写入规则并停止追踪（保留本地磁盘文件）。
+    right_click_file(&mut app, &main);
+    assert!(menu_commands(&app).contains(&(
+        MenuCommand::GitIgnore(IgnoreFile::Gitignore, IgnoreKind::File),
+        true
+    )));
+    app.run_menu_command(MenuCommand::GitIgnore(
+        IgnoreFile::Gitignore,
+        IgnoreKind::File,
+    ));
+    git_wait(&mut app, |app| {
+        std::fs::read_to_string(&ignore_file).is_ok_and(|s| s.contains("/src/main.rs"))
+            && app.git.status.as_ref().is_some_and(|s| {
+                !s.entries
+                    .iter()
+                    .any(|e| e.path == main && !e.staged_deletion())
+            })
+    });
+    assert!(main.exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
