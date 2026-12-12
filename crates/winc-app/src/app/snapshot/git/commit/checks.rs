@@ -493,13 +493,10 @@ fn a_changed_file_can_be_ignored_or_stashed_from_its_menu() {
         menu_commands(app).into_iter().map(|(c, _)| c).collect()
     };
 
-    // 已跟踪的文件没有忽略规则的子菜单；未跟踪的文件两个子菜单各有三种范围。
+    // 已修改的文件和未跟踪的文件都有忽略规则的子菜单。
     let listed = commands(&mut app, &main);
     assert!(listed.contains(&GitStashFiles));
-    assert!(
-        !listed.iter().any(|c| matches!(c, GitIgnore(..))),
-        "{listed:?}"
-    );
+    assert!(listed.contains(&GitIgnore(IgnoreFile::Gitignore, IgnoreKind::File)));
     let listed = commands(&mut app, &new);
     for file in [IgnoreFile::Gitignore, IgnoreFile::Exclude] {
         for kind in [IgnoreKind::File, IgnoreKind::Extension, IgnoreKind::Folder] {
@@ -534,15 +531,14 @@ fn a_changed_file_can_be_ignored_or_stashed_from_its_menu() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 文件树和标签页中未跟踪的文件、文件树中含有未跟踪文件的目录有同样的两个子菜单，已跟踪的
-/// 文件没有；目录只能整个忽略。加入 `.git/info/exclude` 后目录中的文件不再列在更改中，
+/// 文件树和标签页中的文件有同样的两个子菜单，目录直接列出忽略命令。
+/// 加入 `.git/info/exclude` 后目录中的文件不再列在更改中，
 /// `.gitignore` 不变。
 #[test]
 fn the_tree_and_tab_menus_ignore_untracked_files_and_folders() {
     use winc_editor::git::IgnoreFile;
 
-    use crate::app::git::commit::IgnoreKind;
-    use crate::app::input::context_menu::MenuCommand::GitIgnore;
+    use crate::app::input::context_menu::MenuCommand::{GitIgnore, GitIgnoreDirectory};
     use crate::app::input::context_menu::MenuTarget;
     let Some((mut app, root)) = git_app("git-tree-exclude", false) else {
         return;
@@ -550,21 +546,25 @@ fn the_tree_and_tab_menus_ignore_untracked_files_and_folders() {
     let out = root.join("out");
     std::fs::create_dir(&out).unwrap();
     std::fs::write(out.join("a.txt"), "").unwrap();
+    app.editor.workspace.as_mut().unwrap().refresh();
     app.git_refresh();
     let ignore_items = |app: &mut App, target: MenuTarget| -> Vec<_> {
         app.open_context_menu(target, (0.0, 0.0));
         let commands = menu_commands(app).into_iter().map(|(c, _)| c);
-        commands.filter(|c| matches!(c, GitIgnore(..))).collect()
+        commands
+            .filter(|c| matches!(c, GitIgnore(..) | GitIgnoreDirectory(_)))
+            .collect()
     };
     let tree = |path: &Path| MenuTarget::Tree(Some(path.to_path_buf()));
 
-    assert_eq!(ignore_items(&mut app, tree(&root.join("src/main.rs"))), []);
+    let main = root.join("src/main.rs");
+    assert_eq!(ignore_items(&mut app, tree(&main)).len(), 6);
     let new = root.join("src/new.rs");
     assert_eq!(ignore_items(&mut app, tree(&new)).len(), 6);
     app.open_path(&new);
     let id = app.editor.active().unwrap().id;
     assert_eq!(ignore_items(&mut app, MenuTarget::Tab(id)).len(), 6);
-    let directory = |file| GitIgnore(file, IgnoreKind::Directory);
+    let directory = GitIgnoreDirectory;
     assert_eq!(
         ignore_items(&mut app, tree(&out)),
         [

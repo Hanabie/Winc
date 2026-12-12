@@ -1,6 +1,6 @@
 //! 弹出菜单：按右键位置选择菜单、各项的文字和勾选、交给系统菜单显示。
 
-use winc_editor::git::Ref;
+use winc_editor::git::{IgnoreFile, Ref};
 use winc_i18n::t;
 
 use crate::app::preview::images::is_picture_file;
@@ -416,7 +416,7 @@ impl App {
                     menu.insert(at + 1, MenuEntry::Item(MenuCommand::RunScript, true));
                 }
                 // Git 模块开着、文件在仓库里：最后加「与分支比较」和「显示文件历史」，有更改的
-                // 文件再加暂存与回滚。未跟踪的文件和目录再加两种忽略规则的子菜单。
+                // 文件再加暂存与回滚。目录直接列出两种忽略文件。
                 let file_in_repo = (path.as_deref())
                     .filter(|path| kind == Some(EntryKind::File) && self.in_repo(path));
                 if let Some(path) = file_in_repo {
@@ -436,11 +436,30 @@ impl App {
                         MenuEntry::Item(MenuCommand::GitAction(Action::GitShowLog), true),
                     ]);
                 }
-                let ignore = (path.as_deref()).map_or_else(Vec::new, |p| self.ignore_kinds(p));
-                if !ignore.is_empty() && file_in_repo.is_none() && !is_repo_root {
-                    menu.push(MenuEntry::Separator);
+                if kind == Some(EntryKind::Dir) || folder.is_some() {
+                    if let Some((_, dir)) = path
+                        .as_deref()
+                        .and_then(|p| self.ignore_directory_target(p))
+                    {
+                        menu.push(MenuEntry::Separator);
+                        if self.git.is_ignored(&dir) {
+                            menu.push(MenuEntry::Item(MenuCommand::GitIgnored, false));
+                        } else {
+                            for file in [IgnoreFile::Gitignore, IgnoreFile::Exclude] {
+                                menu.push(MenuEntry::Item(
+                                    MenuCommand::GitIgnoreDirectory(file),
+                                    true,
+                                ));
+                            }
+                        }
+                    }
+                } else if let Some(path) = path.as_deref() {
+                    let ignore = self.ignore_kinds(path);
+                    if !ignore.is_empty() && file_in_repo.is_none() && !is_repo_root {
+                        menu.push(MenuEntry::Separator);
+                    }
+                    menu.extend(ignore_menus(&ignore));
                 }
-                menu.extend(ignore_menus(&ignore));
                 menu
             }
             MenuTarget::Picture => vec![MenuEntry::Item(MenuCommand::CopyImage, true)],

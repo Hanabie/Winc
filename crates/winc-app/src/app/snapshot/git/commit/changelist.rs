@@ -467,6 +467,62 @@ fn changelist_group_rollback_only_touches_its_members() {
 }
 
 #[test]
+fn ignore_directory_from_tree() {
+    use crate::app::input::context_menu::MenuCommand::{GitIgnoreDirectory, GitIgnored};
+    use winc_editor::git::IgnoreFile;
+
+    let Some((mut app, root)) = git_app("git-ignore-directory") else {
+        return;
+    };
+    let src = root.join("src");
+    let empty = root.join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    app.editor.workspace.as_mut().unwrap().refresh();
+    let open = |app: &mut App, path: &Path| {
+        app.open_context_menu(MenuTarget::Tree(Some(path.to_path_buf())), (0.0, 0.0));
+        menu_commands(app)
+    };
+    let ignore = GitIgnoreDirectory(IgnoreFile::Gitignore);
+    let exclude = GitIgnoreDirectory(IgnoreFile::Exclude);
+    assert!(!open(&mut app, &root).contains(&(ignore, true)));
+    assert!(!open(&mut app, &root.join(".git")).contains(&(ignore, true)));
+    assert!(open(&mut app, &empty).contains(&(exclude, true)));
+    app.run_menu_command(exclude);
+    let rules = std::fs::read_to_string(root.join(".git/info/exclude")).unwrap();
+    assert!(rules.ends_with("/empty/\n"));
+    std::fs::write(empty.join("new"), "").unwrap();
+    app.git_refresh();
+    assert!(open(&mut app, &empty).contains(&(GitIgnored, false)));
+
+    // 混合目录：取消、仅写规则、停止跟踪。三种选择都保留磁盘上的文件。
+    let rule_file = root.join(".gitignore");
+    let tracked = || git_text(&root, &["ls-files", "--", "src"]);
+    let original = tracked();
+    for button in [2, 0, 1] {
+        assert!(open(&mut app, &src).contains(&(ignore, true)));
+        app.run_menu_command(ignore);
+        paint(&mut app);
+        let alert = app.overlays.alert.as_ref().unwrap();
+        assert!(alert.message.contains("/src/"));
+        let rect = alert.parts.buttons[button];
+        app.on_mouse_move(rect.x + 4.0, rect.y + 4.0);
+        app.alert_mouse_down();
+        if button == 2 {
+            assert!(!rule_file.exists());
+        } else {
+            assert_eq!(std::fs::read_to_string(&rule_file).unwrap(), "/src/\n");
+        }
+        if button == 1 {
+            assert!(tracked().is_empty());
+        } else {
+            assert_eq!(tracked(), original);
+        }
+        assert!(src.join("main.rs").exists() && src.join("new.rs").exists());
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn ignore_menu_supports_multi_selection_and_tracked_files() {
     use crate::app::git::commit::IgnoreKind;
     use winc_editor::git::IgnoreFile;

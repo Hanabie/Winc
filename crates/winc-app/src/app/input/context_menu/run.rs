@@ -737,6 +737,9 @@ impl App {
                     self.git_file_history(path);
                 }
             }
+            MenuCommand::GitIgnoreDirectory(file) => {
+                self.git_ignore_directory(&target, file, None);
+            }
             MenuCommand::GitIgnore(file, kind) => self.git_ignore(&target, file, kind),
             MenuCommand::CompareWithBranch => {
                 if let Some(path) = path {

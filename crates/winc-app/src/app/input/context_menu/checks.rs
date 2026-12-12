@@ -170,6 +170,7 @@ impl App {
             crate::app::editor::format::task_commands(&self.config, task).get(id)
         });
         Some(match command {
+            MenuCommand::GitIgnored => true,
             MenuCommand::SkipOnSave(i) => winc_syntax::languages().get(i).is_some_and(|l| {
                 self.config
                     .format_on_save_exclude

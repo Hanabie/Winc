@@ -435,6 +435,7 @@ impl App {
         match then {
             Then::Nothing
             | Then::ConfirmRemove(_)
+            | Then::ConfirmIgnoreDirectory(..)
             | Then::ConfirmForcePush(_)
             | Then::ConfirmForceDelete(..)
             | Then::RebasePlan(_)

@@ -51,10 +51,9 @@ fn a_linked_worktree_shares_the_exclude_file() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// 文件树把含有新文件的已跟踪目录显示为未跟踪：只有整个目录都未跟踪时才能整体忽略。路径中的
-/// `[`、`]` 按字面匹配，不当作通配符。
+/// 只计入已跟踪的文件，路径中的 `[`、`]` 按字面匹配；暂存的更改不能被整体忽略撤掉。
 #[test]
-fn only_folders_without_tracked_files_can_be_ignored_as_a_whole() {
+fn ignoring_a_directory_preserves_staged_changes() {
     let Some(git) = super::super::tests::real_git() else {
         return;
     };
@@ -73,9 +72,14 @@ fn only_folders_without_tracked_files_can_be_ignored_as_a_whole() {
         .output()
         .unwrap();
     assert!(add.status.success(), "{:?}", add.stderr);
-    for (folder, tracked) in [("src", true), ("out", false), ("[s]", false), ("s", true)] {
-        let found = git.tracks_files_in(&root, &root.join(folder));
+    for (folder, tracked) in [("src", 1), ("out", 0), ("[s]", 0), ("s", 1)] {
+        let found = git.tracked_file_count(&root, &root.join(folder));
         assert_eq!(found, Ok(tracked), "{folder}");
     }
+    let src = root.join("src");
+    let result = git.ignore_and_untrack_directory(&root, &src, IgnoreFile::Gitignore, "/src/");
+    assert_eq!(result, Err(t!("git-ignore-folder-staged").to_owned()));
+    assert!(!root.join(".gitignore").exists());
+    assert_eq!(git.tracked_file_count(&root, &src), Ok(1));
     let _ = super::super::tests::fixtures::remove_repo(&root);
 }

@@ -195,6 +195,8 @@ pub(super) enum Then {
     History(Box<super::rewrite::Loaded>),
     /// 检查完要移除的工作树：确认以后移除（[`App::confirm_remove_worktree`]），不说做完了。
     ConfirmRemove(RemoveCheck),
+    /// 目录含有已跟踪的文件：确认是否停止跟踪，参数为目录、忽略文件和文件数。
+    ConfirmIgnoreDirectory(PathBuf, winc_editor::git::IgnoreFile, usize),
     /// 同步需要强制推送：确认以后推送（[`App::confirm_force_push`]），不说做完了；内容是上游将被
     /// 替换的提交数。
     ConfirmForcePush(usize),
@@ -1118,6 +1120,7 @@ impl App {
                     Ok((
                         _,
                         Then::ConfirmRemove(_)
+                        | Then::ConfirmIgnoreDirectory(..)
                         | Then::ConfirmForcePush(_)
                         | Then::ConfirmForceDelete(..)
                         | Then::RebasePlan(_)
@@ -1141,7 +1144,13 @@ impl App {
             }
             self.git.branch.running = None;
             // 只读出范围、要推送的提交时仓库没有变化，日志不必重读。
-            let read = matches!(done.result, Ok((_, Then::RebasePlan(_) | Then::History(_))));
+            let read = matches!(
+                done.result,
+                Ok((
+                    _,
+                    Then::RebasePlan(_) | Then::History(_) | Then::ConfirmIgnoreDirectory(..)
+                ))
+            );
             self.git.logs_outdated |= done.result.is_ok() && !read;
             // 操作由表单对话框发起时：成功则关闭对话框，失败则在对话框中显示原因。
             let error = done.result.as_ref().err().map(String::as_str);
@@ -1150,6 +1159,9 @@ impl App {
             }
             match done.result {
                 Ok((_, Then::ConfirmRemove(check))) => self.confirm_remove_worktree(check),
+                Ok((rule, Then::ConfirmIgnoreDirectory(dir, file, count))) => {
+                    self.confirm_ignore_directory(dir, file, &rule, count);
+                }
                 Ok((_, Then::ConfirmForcePush(count))) => self.confirm_force_push(count),
                 Ok((_, Then::Warn(warning))) => self.notify(NoticeKind::Warning, warning),
                 Ok((_, Then::RebasePlan(plan))) => self.open_rebase_dialog(*plan),

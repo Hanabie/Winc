@@ -83,7 +83,7 @@ fn with_rule(mut content: Vec<u8>, rule: &[u8]) -> Option<Vec<u8>> {
 }
 
 impl Git {
-    /// 仓库 `root` 中的目录 `dir`（绝对路径）下是否有已跟踪的文件，应在后台线程调用。
+    /// 仓库 `root` 中的目录 `dir`（绝对路径）下已跟踪的文件数，应在后台线程调用。
     ///
     /// 列出索引中位于 `dir` 下的文件（`git ls-files`），路径按字面匹配。整个目录写入忽略规则
     /// 之前检查：忽略规则对已跟踪的文件不起作用，却会隐藏该目录中以后新增的文件。
@@ -91,12 +91,49 @@ impl Git {
     /// # Errors
     ///
     /// `git` 运行失败或超时时返回原因。
-    pub fn tracks_files_in(&self, root: &Path, dir: &Path) -> Result<bool, String> {
+    pub fn tracked_file_count(&self, root: &Path, dir: &Path) -> Result<usize, String> {
         let mut command = self.command(root);
-        command.args(["ls-files", "-z", "--"]);
+        command.args(["ls-files", "-z", "--deduplicate", "--"]);
         command.args(relative_all(root, &[dir.to_path_buf()]));
         let stdout = self.run(&mut command, STATUS_TIMEOUT, &Cancel::default())?;
-        Ok(!stdout.is_empty())
+        Ok(stdout.iter().filter(|&&b| b == 0).count())
+    }
+
+    /// 将目录加入忽略文件并停止跟踪其中的文件，保留工作区内容。
+    ///
+    /// # Errors
+    ///
+    /// 仓库不受信任、目录内有暂存的更改或冲突、写入规则或运行 Git 失败时返回原因。
+    pub fn ignore_and_untrack_directory(
+        &self,
+        root: &Path,
+        dir: &Path,
+        file: IgnoreFile,
+        rule: &str,
+    ) -> Result<(), String> {
+        self.require_trust(root)?;
+        let cancel = Cancel::default();
+        let paths = [dir.to_path_buf()];
+        // 即使暂存的内容与磁盘相同，rm --cached 也会撤掉暂存；写规则之前先检查。
+        let mut diff = self.command(root);
+        diff.args([
+            "diff",
+            "--cached",
+            "--name-only",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--",
+        ]);
+        diff.args(relative_all(root, &paths));
+        if !self.run(&mut diff, STATUS_TIMEOUT, &cancel)?.is_empty() {
+            return Err(t!("git-ignore-folder-staged").to_owned());
+        }
+        add_ignore_rule(root, file, rule)?;
+        let mut command = self.command(root);
+        command.args(["rm", "-r", "--cached", "--quiet", "--"]);
+        command.args(relative_all(root, &paths));
+        self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+        Ok(())
     }
 }
 

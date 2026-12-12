@@ -317,6 +317,8 @@ pub enum UserEvent {
         winc_editor::git::IgnoreFile,
         crate::app::git::commit::IgnoreKind,
     ),
+    /// 文件树中确认忽略目录：目录、忽略文件和是否同时停止跟踪。
+    GitIgnoreDirectory(PathBuf, winc_editor::git::IgnoreFile, bool),
     /// 确认框中已确认的放弃勾上的更改：变更列表中的这些文件。
     GitDiscardChecked(Vec<PathBuf>),
     /// 确认框中确认中止进行中的合并、变基等操作。

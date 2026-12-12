@@ -601,6 +601,9 @@ impl App {
             UserEvent::Outline => self.poll_outline(),
             UserEvent::GitRollback(paths, to) => self.git_rollback(paths, to),
             UserEvent::GitIgnore(paths, file, kind) => self.run_git_ignore(paths, file, kind),
+            UserEvent::GitIgnoreDirectory(dir, file, untrack) => {
+                self.git_ignore_directory(&dir, file, Some(untrack));
+            }
             UserEvent::GitDiscardChecked(paths) => self.git_discard_checked(paths),
             UserEvent::GitSkip => {
                 self.run_branch_command(crate::app::input::context_menu::MenuCommand::GitSkip);

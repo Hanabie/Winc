@@ -492,6 +492,9 @@ pub enum MenuCommand {
         winc_editor::git::IgnoreFile,
         crate::app::git::commit::IgnoreKind,
     ),
+    /// 文件树中直接忽略目录；已忽略的目录只显示禁用的提示。
+    GitIgnoreDirectory(winc_editor::git::IgnoreFile),
+    GitIgnored,
     /// 提交视图里多选时：勾上（`true`）或勾掉选中的各个文件。
     CommitCheck(bool),
     /// 两个文件的比较：把光标处的一段改动复制到左侧的文件。
@@ -883,6 +886,13 @@ impl MenuCommand {
             MenuCommand::GitRollbackFile => t!("menu-git-roll-back"),
             MenuCommand::GitStashFiles => t!("menu-git-stash-files"),
             MenuCommand::GitIgnore(_, kind) => kind.label(),
+            MenuCommand::GitIgnoreDirectory(winc_editor::git::IgnoreFile::Gitignore) => {
+                t!("menu-git-ignore")
+            }
+            MenuCommand::GitIgnoreDirectory(winc_editor::git::IgnoreFile::Exclude) => {
+                t!("menu-git-exclude")
+            }
+            MenuCommand::GitIgnored => t!("menu-git-ignored"),
             MenuCommand::DiffCopyToLeft => t!("cmd-diff-copy-to-left"),
             MenuCommand::DiffCopyToRight => t!("cmd-diff-copy-to-right"),
             MenuCommand::GitRevertHunk => t!("menu-git-roll-back-change"),

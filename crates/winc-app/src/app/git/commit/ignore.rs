@@ -1,15 +1,16 @@
-//! 把未跟踪的文件或目录加入 `.gitignore` 或 `.git/info/exclude`，以及储藏选中的文件。
+//! 把文件或目录加入 `.gitignore` 或 `.git/info/exclude`，以及储藏选中的文件。
 
 use winc_editor::git::{Change, IgnoreFile};
 
 use super::*;
+use crate::app::git::branch::Then;
 
 /// 忽略规则覆盖的范围。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IgnoreKind {
     /// 这一个文件。
     File,
-    /// 这一个目录：未跟踪的目录，或文件树中含有未跟踪文件的目录。
+    /// 这一个目录。
     Directory,
     /// 与该文件扩展名相同的全部文件。
     Extension,
@@ -103,6 +104,80 @@ impl App {
         out
     }
 
+    /// 文件树中目录所属的仓库与实际路径，排除仓库根目录和 Git 元数据。
+    pub(in crate::app) fn ignore_directory_target(
+        &self,
+        path: &Path,
+    ) -> Option<(PathBuf, PathBuf)> {
+        let (root, dir) = self.repo_of(path)?;
+        let relative = dir.strip_prefix(&root).ok()?;
+        if relative.as_os_str().is_empty()
+            || relative
+                .components()
+                .any(|c| c.as_os_str().eq_ignore_ascii_case(OsStr::new(".git")))
+        {
+            return None;
+        }
+        Some((root, dir))
+    }
+
+    /// 文件树中直接忽略目录。首次点击时在后台检查索引，有已跟踪的文件再询问。
+    pub(in crate::app) fn git_ignore_directory(
+        &mut self,
+        path: &Path,
+        file: IgnoreFile,
+        untrack: Option<bool>,
+    ) {
+        let Some((root, dir)) = self.ignore_directory_target(path) else {
+            return;
+        };
+        let Some(rule) = dir
+            .strip_prefix(&root)
+            .ok()
+            .and_then(|p| ignore_line(p, IgnoreKind::Directory))
+        else {
+            return;
+        };
+        let what = ignore_operation(file, &rule);
+        self.git_operate_in(root, what, move |git, root| {
+            if untrack.is_none() {
+                let count = git.tracked_file_count(root, &dir)?;
+                if count > 0 {
+                    return Ok((rule, Then::ConfirmIgnoreDirectory(dir, file, count)));
+                }
+            }
+            if untrack == Some(true) {
+                git.ignore_and_untrack_directory(root, &dir, file, &rule)?;
+            } else {
+                winc_editor::git::add_ignore_rule(root, file, &rule)?;
+            }
+            Ok((String::new(), Then::Nothing))
+        });
+    }
+
+    /// 仅添加规则时保留索引中的文件，只有明确选择停止跟踪才递归移除。
+    pub(in crate::app::git) fn confirm_ignore_directory(
+        &mut self,
+        dir: PathBuf,
+        file: IgnoreFile,
+        rule: &str,
+        count: usize,
+    ) {
+        let message = t!("git-ignore-folder-confirm", pattern = rule, count = count);
+        let buttons = vec![
+            AlertButton::new(t!("git-ignore-rule-only")),
+            AlertButton::destructive(t!("git-ignore-untrack-button")),
+            AlertButton::cancel(t!("common-cancel")),
+        ];
+        self.show_alert(
+            &message,
+            t!("git-ignore-folder-detail"),
+            buttons,
+            None,
+            move |i, _| (i < 2).then(|| UserEvent::GitIgnoreDirectory(dir.clone(), file, i == 1)),
+        );
+    }
+
     /// 把 `path` 按范围 `kind` 写入当前仓库的忽略文件 `file`，完成后重新读取状态。
     pub(in crate::app) fn git_ignore(&mut self, path: &Path, file: IgnoreFile, kind: IgnoreKind) {
         self.git_ignore_many(vec![path.to_path_buf()], file, kind);
@@ -185,18 +260,14 @@ impl App {
             })
             .unwrap_or_default();
         let what = if rules.len() == 1 {
-            let line = &rules[0].0;
-            match file {
-                IgnoreFile::Gitignore => t!("git-op-ignore", pattern = line.as_str()),
-                IgnoreFile::Exclude => t!("git-op-exclude", pattern = line.as_str()),
-            }
+            ignore_operation(file, &rules[0].0)
         } else {
             t!("git-op-ignore-many", count = rules.len())
         };
         self.git_operate(what, move |git, root| {
             for (_, dir) in &rules {
                 if let Some(dir) = dir
-                    && git.tracks_files_in(root, dir)?
+                    && git.tracked_file_count(root, dir)? > 0
                 {
                     return Err(t!("git-ignore-tracked-folder").to_owned());
                 }
@@ -238,6 +309,14 @@ impl App {
         self.git_operate(t!("git-op-stash").into(), move |git, root| {
             git.stash_paths(root, &message, &paths)
         });
+    }
+}
+
+/// 忽略单条规则时的操作提示。
+fn ignore_operation(file: IgnoreFile, rule: &str) -> String {
+    match file {
+        IgnoreFile::Gitignore => t!("git-op-ignore", pattern = rule),
+        IgnoreFile::Exclude => t!("git-op-exclude", pattern = rule),
     }
 }
 
