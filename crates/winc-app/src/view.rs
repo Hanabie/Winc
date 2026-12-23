@@ -196,6 +196,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     git::panel::draw_git_panel(app, frame);
     // 侧栏开关和窗口按钮画在终端之上：面板在右边、最大化且侧栏收起时伸到它们下面。
     draw_sidebar_button(app, frame);
+    workspace::top_bar::draw_project_tabs(app, frame);
     draw_window_controls(app, frame);
     draw_status(app, frame);
     draw_island_corners(app, frame, !covered && !git_full, !git_full);
@@ -642,7 +643,8 @@ fn draw_search_field(
 /// 侧栏中空列表说明的居中范围（逻辑像素）：顶栏以下的整个侧栏。
 fn sidebar_span(app: &App) -> Rect {
     let s = app.layout.sidebar;
-    Rect::new(s.x, TOP_BAR_END, s.w, (s.bottom() - TOP_BAR_END).max(0.0))
+    let top = app.layout.top_bar.bottom();
+    Rect::new(s.x, top, s.w, (s.bottom() - top).max(0.0))
 }
 
 /// 空状态说明和下面按钮之间的距离（逻辑像素）：比说明的两行之间宽，看得出按钮不是说明的一部分。

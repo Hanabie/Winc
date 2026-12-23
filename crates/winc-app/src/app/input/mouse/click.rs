@@ -87,6 +87,10 @@ impl App {
             return;
         }
 
+        if self.project_tab_press(button, (x, y)) {
+            return;
+        }
+
         let control_click = cfg!(target_os = "macos")
             && button == MouseButton::Left
             && self.pointer.modifiers.control_key();

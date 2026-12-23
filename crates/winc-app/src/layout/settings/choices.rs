@@ -142,6 +142,14 @@ pub fn log_placement_label(choice: winc_config::LogPlacement) -> &'static str {
 }
 
 /// 返回启动页面 `choice` 在设置中显示的名称。
+pub(crate) fn project_open_mode_label(index: usize) -> &'static str {
+    match index {
+        1 => t!("workspace-open-folder-new-window"),
+        2 => t!("workspace-project-open-here"),
+        _ => t!("settings-project-open-ask"),
+    }
+}
+
 pub fn startup_view_label(choice: winc_config::StartupView) -> &'static str {
     use winc_config::StartupView::{NewFile, StartPage, Terminal};
     match choice {

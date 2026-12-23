@@ -77,6 +77,8 @@ pub struct State {
     ///
     /// 只在退出时写入。
     pub others: Vec<PathBuf>,
+    /// 各窗口的项目标签，最后一组为退出时位于前台的窗口。
+    pub project_windows: Vec<ProjectWindow>,
     /// 提交视图的改动列表是否按目录排成树显示。
     ///
     /// `false`（默认）时平铺，每个文件一行。所有窗口和仓库共用，下次启动沿用。
@@ -564,6 +566,24 @@ impl State {
                 state.others.push(path);
             }
         }
+        if let Some(groups) = root.get("projectWindows").and_then(Json::as_array) {
+            state.project_windows = groups
+                .iter()
+                .take(MAX_SESSIONS)
+                .filter_map(|group| {
+                    let group = group.as_object()?;
+                    let projects = paths(group.get("projects"));
+                    if projects.is_empty() {
+                        return None;
+                    }
+                    let active = match group.get("active") {
+                        Some(Json::Number(value)) => (*value as usize).min(projects.len() - 1),
+                        _ => 0,
+                    };
+                    Some(ProjectWindow { projects, active })
+                })
+                .collect();
+        }
         for path in paths(root.get("signOffRepos")) {
             if !state.sign_off_repos.contains(&path) {
                 state.sign_off_repos.push(path);
@@ -684,6 +704,23 @@ impl State {
                 "otherWindows",
                 Json::Array(self.others.iter().map(path).collect()),
             ));
+        }
+
+        if !self.project_windows.is_empty() {
+            let groups = self
+                .project_windows
+                .iter()
+                .map(|group| {
+                    Json::object(vec![
+                        (
+                            "projects",
+                            Json::Array(group.projects.iter().map(path).collect()),
+                        ),
+                        ("active", Json::Number(group.active as f64)),
+                    ])
+                })
+                .collect();
+            fields.push(("projectWindows", Json::Array(groups)));
         }
 
         if self.commit_tree {
@@ -1277,6 +1314,15 @@ fn node_json(node: &PaneNode) -> Json {
 }
 
 /// 返回写进 `state.json` 的窗口大小和位置，格式见 [`window_frame`]。
+/// 一个窗口内按显示顺序排列的项目键与当前标签。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectWindow {
+    /// 目录或项目文件，顺序与标签栏相同。
+    pub projects: Vec<PathBuf>,
+    /// 当前标签在 `projects` 中的位置。
+    pub active: usize,
+}
+
 fn window_json(frame: &WindowFrame) -> Json {
     let mut window = vec![
         ("width", Json::Number(frame.width)),

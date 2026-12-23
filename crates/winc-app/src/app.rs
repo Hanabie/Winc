@@ -72,6 +72,7 @@ pub(crate) use lifecycle::backup::{
 pub use lifecycle::closing::{CloseRequest, SaveChoice, SavePrompt};
 pub(crate) use lifecycle::notice::NoticeHit;
 pub use lifecycle::notice::{Notice, NoticeAction, NoticeKey, NoticeKind};
+pub(crate) use lifecycle::project_tabs::ProjectTabs;
 pub use lifecycle::title_bar::WindowControl;
 pub(crate) use lifecycle::title_bar::resize_cursor;
 pub(crate) use lifecycle::wallpaper::Layer as WallpaperLayer;
@@ -237,8 +238,6 @@ pub enum UserEvent {
     Move(Vec<PathBuf>, PathBuf, bool),
     /// 「要在哪里打开」提示框中做了选择：目录、是否在新窗口打开、是否勾选了「不再询问」。
     OpenFolderIn(PathBuf, bool, bool),
-    /// 「要在哪里打开」提示框中选择了「添加到此项目」：该目录加入当前项目。
-    AttachFolder(PathBuf),
     /// 后台格式化已有结果。
     Formatted,
     /// 后台发送的 `.http` 请求已有结果。
@@ -954,6 +953,7 @@ pub struct App {
     // 窗口和事件循环
     /// 帧的绘制与呈现：渲染器、下一帧的安排和测量。
     pub(crate) frame: lifecycle::FrameState,
+    pub(crate) project_tabs: ProjectTabs,
     /// 本窗口与应用层的联系：事件代理、窗口编号和各窗口共用的状态。
     pub(crate) link: lifecycle::AppLink,
     /// 创建窗口时使用一次的参数：位置、是否全屏、共用的字形缓存和激活令牌。

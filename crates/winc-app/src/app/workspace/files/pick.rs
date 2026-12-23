@@ -9,6 +9,8 @@ pub enum Pick {
     Open,
     /// 只能选择目录。
     OpenFolder,
+    /// 选择目录，在当前窗口新建项目标签。
+    ProjectTab,
     /// 只能选择目录，从参数指定的目录开始。
     FolderOf(PathBuf),
     /// 选择目录，初始位置是参数指定的 WSL 发行版的根目录。
@@ -44,6 +46,7 @@ impl Pick {
         matches!(
             self,
             Pick::OpenFolder
+                | Pick::ProjectTab
                 | Pick::FolderOf(_)
                 | Pick::WslFolder(_)
                 | Pick::WorktreeFolder

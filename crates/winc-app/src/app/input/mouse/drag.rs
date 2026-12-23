@@ -23,6 +23,19 @@ impl App {
     /// 处理鼠标移动到窗口坐标 (`x`, `y`)（逻辑像素）：更新悬停、指针样式和进行中的拖动。
     pub(in crate::app) fn on_mouse_move(&mut self, x: f32, y: f32) {
         let moved = self.pointer.mouse != (x, y);
+        if self.project_tab_motion((x, y)) {
+            self.pointer.mouse = (x, y);
+            return;
+        }
+        if moved
+            && (self.layout.project_bar.contains(x, y)
+                || self
+                    .layout
+                    .project_bar
+                    .contains(self.pointer.mouse.0, self.pointer.mouse.1))
+        {
+            self.request_redraw();
+        }
         self.follow_pointer(x, y);
         if moved {
             self.restart_blame_hover();
@@ -57,7 +70,7 @@ impl App {
         }
 
         // 鼠标离开顶栏时解除关闭标签期间锁定的宽度，标签重新排布。
-        if y >= TOP_BAR_END && self.tabs.width_lock.take().is_some() {
+        if y >= self.layout.top_bar.bottom() && self.tabs.width_lock.take().is_some() {
             self.request_redraw();
         }
 

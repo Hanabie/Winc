@@ -191,6 +191,7 @@ impl Setting {
             | Setting::GitLogPlacement
             | Setting::GitPullMode
             | Setting::StartupView
+            | Setting::ProjectOpenMode
             | Setting::AiProtocol
             | Setting::AiCommitPrompt
             | Setting::Keymap => SettingControl::Choice,

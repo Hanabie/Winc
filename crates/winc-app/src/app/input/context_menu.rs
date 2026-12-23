@@ -96,6 +96,8 @@ pub enum MenuButton {
 /// 菜单中的一条命令。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuCommand {
+    ProjectTab(u8),
+    ProjectOpenMode(usize),
     NewFile,
     NewFolder,
     /// 把一个目录加为窗口的附加目录。
@@ -1037,6 +1039,13 @@ impl MenuCommand {
             MenuCommand::OpenWorktree(i) => winc_config::WorktreeOpen::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::open_worktree_label(choice)),
+            MenuCommand::ProjectTab(i) => match i {
+                0 => t!("workspace-project-close"),
+                1 => t!("workspace-project-close-others"),
+                2 => t!("workspace-project-detach"),
+                _ => t!("workspace-project-merge"),
+            },
+            MenuCommand::ProjectOpenMode(i) => crate::layout::project_open_mode_label(i),
             MenuCommand::StartupView(i) => winc_config::StartupView::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::startup_view_label(choice)),
@@ -1307,6 +1316,8 @@ impl MarkdownMenuLink {
 /// 菜单所作用的目标：右键点击的位置，或弹出菜单的按钮。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuTarget {
+    ProjectTab(crate::winc::WindowKey),
+    ProjectOpenMode,
     /// 辅助栏标签栏上的一个辅助标签。
     AuxTab(crate::app::AuxTab),
     /// 文件树下方大纲的标题行。

@@ -785,7 +785,10 @@ impl App {
                 t!("cmd-close-folder"),
             ),
             CloseRequest::Tabs(_) => (t!("terminal-close-confirm-detail"), t!("common-close")),
-            CloseRequest::CloseWindow => (
+            CloseRequest::Project(false) => {
+                (t!("terminal-close-confirm-detail"), t!("common-close"))
+            }
+            CloseRequest::CloseWindow | CloseRequest::Project(true) => (
                 t!("terminal-close-window-confirm-detail"),
                 t!("cmd-close-window"),
             ),

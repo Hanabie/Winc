@@ -263,6 +263,13 @@ pub fn run() {
         Vec::new()
     };
 
+    let project_windows =
+        if args.targets.is_empty() && !args.one_off() && config.restore_folder != Some(false) {
+            state.project_windows.clone()
+        } else {
+            Vec::new()
+        };
+
     let mut builder = EventLoop::<Envelope>::with_user_event();
 
     // 测量时静默运行：`Accessory` 策略下应用不出现在程序坞和 ⌘Tab 中，也不占用菜单栏；
@@ -409,7 +416,11 @@ pub fn run() {
     }
 
     winc.add(key, app);
-    winc.restore_windows(&others);
+    if project_windows.is_empty() {
+        winc.restore_windows(&others);
+    } else {
+        winc.restore_project_windows(project_windows);
+    }
     // 指定了 `--new-instance` 的进程不接收之后启动的 winc 交来的目录和文件，这些仍交给原来
     // 运行着的 winc。
     winc.listen_for_launches(!args.new_instance);

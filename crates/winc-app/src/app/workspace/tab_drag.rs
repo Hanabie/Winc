@@ -15,7 +15,7 @@ use super::*;
 use crate::app::workspace::files::TabGhost;
 
 /// 判定为拖动的移动距离（逻辑像素）：按下后移动不足此距离时仍视为单击。
-const THRESHOLD: f32 = 4.0;
+pub(in crate::app) const THRESHOLD: f32 = 4.0;
 /// 触发自动滚动的区域宽度（逻辑像素）：鼠标距标签栏左右两端不足此距离时开始滚动。
 const EDGE: f32 = 32.0;
 /// 鼠标离开标签栏超过该距离才算拖出了标签栏（逻辑像素，取自调参）。

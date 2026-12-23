@@ -1,10 +1,11 @@
 //! 应用这一层：进程里的所有窗口。
 //!
-//! 每个窗口一个 [`App`]（打开的目录、文档、界面状态等），本层实现 `winit` 的
-//! [`ApplicationHandler`]，按窗口把事件分下去：窗口事件按 [`WindowId`]，后台任务和系统回调
-//! 送回的按发出它的窗口（[`WindowKey`]），属于整个应用的事件交给当前窗口。每处理完一个事件，
+//! 每个系统窗口承载一个或多个项目 [`App`]。本层实现 `winit` 的 [`ApplicationHandler`]：
+//! 系统窗口事件按 [`WindowId`] 交给前台项目，后台任务的结果按稳定的 [`WindowKey`] 交回
+//! 发出它的项目，属于整个应用的事件交给当前窗口的前台项目。每处理完一个事件，
 //! 本层统一办理跨窗口的事情：新建窗口、切到前台（[`Request`]）、同步设置、去掉关掉的窗口。
 
+mod project_tabs;
 mod quit;
 mod theme_watch;
 
@@ -29,10 +30,11 @@ use crate::bench::Bench;
 use crate::cli::Target;
 use crate::instance::{AppLock, Listener};
 use crate::theme::Themes;
+pub use project_tabs::ProjectRequest;
 use quit::Quitting;
 
-/// 窗口在本进程里的编号：建 [`App`] 时就定下（那时系统窗口还没建，没有 [`WindowId`]），
-/// 后台任务送回的事件靠它找回自己的窗口。
+/// 项目 `App` 在本进程里的编号：创建时分配，换到其他系统窗口时仍用同一个编号。
+/// 后台任务送回的事件靠它找回自己的项目。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WindowKey(u32);
 
@@ -41,6 +43,9 @@ pub struct WindowKey(u32);
 pub enum Recipient {
     /// 发出它的那个窗口。
     Window(WindowKey),
+    /// 随系统窗口一起迁移的回调，交给这个窗口的前台项目。
+    #[cfg(target_os = "macos")]
+    SystemWindow(WindowId),
     /// 当前窗口：菜单栏、⌘Q、程序坞这些属于整个应用的。
     Active,
 }
@@ -62,6 +67,14 @@ pub struct WindowProxy {
 }
 
 impl WindowProxy {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn system_window(&self, id: WindowId) -> WindowProxy {
+        WindowProxy {
+            to: Recipient::SystemWindow(id),
+            inner: self.inner.clone(),
+        }
+    }
+
     /// 把 `event` 送回事件循环，交给这个代理的收件窗口。
     ///
     /// 事件循环已经结束时原样还回来。
@@ -92,6 +105,8 @@ impl WindowProxy {
 pub enum Request {
     /// 新建一个窗口；带目录时在里面打开它，目录已经开在某个窗口里时切到那个窗口。
     NewWindow(Option<PathBuf>),
+    /// 项目标签栏和项目打开流程的请求。
+    Project(ProjectRequest),
     /// 新建一个窗口并在其中打开指定文件。
     NewWindowFile(PathBuf),
     /// 新建一个窗口，把窗口 `.0` 交出的文档 `.1` 放进去；不能新建窗口时交还窗口 `.0`。
@@ -212,6 +227,7 @@ pub struct Shared {
     pub(crate) lsp: Rc<RefCell<crate::app::lsp::Hub>>,
     /// 各窗口打开的目录；每处理完一个事件刷新一次。
     roots: RefCell<Vec<(WindowKey, PathBuf)>>,
+    project_tabs_enabled: Cell<bool>,
     /// 各窗口加入工作区的附加目录；与 `roots` 一同刷新。
     extra: RefCell<Vec<(WindowKey, PathBuf)>>,
     /// 各窗口打开的项目文件；每处理完一个事件刷新一次。
@@ -270,6 +286,9 @@ pub(crate) fn real_path(path: &Path) -> PathBuf {
 }
 
 impl Shared {
+    pub(crate) fn can_open_project_tabs(&self) -> bool {
+        self.project_tabs_enabled.get()
+    }
     /// 记下事件循环结束后进程以失败状态退出，例如 `--wait` 没有可等的标签。
     pub fn fail_on_exit(&self) {
         self.failed.set(true);
@@ -385,11 +404,18 @@ pub struct Template {
 }
 
 /// 一个窗口和本层为它记下的东西。
-struct Slot {
+struct Project {
     key: WindowKey,
     app: App,
-    /// 上次看到的配置版本（[`App::config_rev`]）：变了就是这个窗口改了设置，发给其他窗口。
     config_rev: u64,
+}
+
+/// 系统窗口中的项目。只有前台项目持有窗口句柄和渲染器。
+struct Slot {
+    foreground: Project,
+    background: Vec<Project>,
+    active_index: usize,
+    closing: Option<project_tabs::ClosingProjects>,
     /// 最近一次成为当前窗口时的序号（见 [`Winc::activate`]）；从未成为当前窗口时为 0。
     active_at: u64,
 }
@@ -434,13 +460,15 @@ impl Winc {
     /// 创建还没有窗口的应用；`proxy` 是事件循环的代理（测试中为 `None`），`template` 是新建
     /// 窗口用的（没有时不能新建窗口）。
     pub fn new(proxy: Option<EventLoopProxy<Envelope>>, template: Option<Template>) -> Winc {
+        let shared = Rc::<Shared>::default();
+        shared.project_tabs_enabled.set(template.is_some());
         Winc {
             proxy,
             windows: Vec::new(),
             active: None,
             activations: 0,
             next_key: 0,
-            shared: Rc::default(),
+            shared,
             template,
             theme_watcher: None,
             theme_problems: Vec::new(),
@@ -525,25 +553,22 @@ impl Winc {
 
     /// 加入编号为 `key` 的窗口，接上共用的状态；第一个窗口同时是当前窗口。
     pub fn add(&mut self, key: WindowKey, mut app: App) {
-        app.link.key = Some(key);
-        app.link.shared = Rc::clone(&self.shared);
-        app.ask_on_quit = Arc::clone(&self.shared.ask_on_quit);
-        (app.clipboard).share_writes(Arc::clone(&self.shared.clipboard_writes));
+        self.connect_project(key, &mut app);
         self.active.get_or_insert(key);
         let config_rev = app.store.config_rev;
-        self.windows.push(Slot {
+        self.windows.push(Slot::new(Project {
             key,
             app,
             config_rev,
-            active_at: 0,
-        });
+        }));
         self.refresh_shared();
     }
 
     /// 编号为 `key` 的窗口。
     fn by_key(&mut self, key: WindowKey) -> Option<&mut App> {
-        let found = self.windows.iter_mut().find(|slot| slot.key == key);
-        found.map(|slot| &mut slot.app)
+        self.projects_mut()
+            .find(|project| project.key == key)
+            .map(|p| &mut p.app)
     }
 
     /// 系统窗口为 `id` 的窗口的编号。
@@ -559,6 +584,8 @@ impl Winc {
     fn recipient(&mut self, to: Recipient) -> Option<&mut App> {
         let key = match to {
             Recipient::Window(key) => key,
+            #[cfg(target_os = "macos")]
+            Recipient::SystemWindow(id) => self.key_of(id)?,
             Recipient::Active => self.active_key()?,
         };
         self.by_key(key)
@@ -566,10 +593,11 @@ impl Winc {
 
     /// 把 `key` 设为当前窗口，并记下这次成为当前窗口的序号。
     fn activate(&mut self, key: WindowKey) {
-        self.shared.lsp.borrow_mut().focus(Some(key));
-        self.active = Some(key);
-        self.activations += 1;
-        if let Some(slot) = self.windows.iter_mut().find(|slot| slot.key == key) {
+        if let Some(slot) = self.windows.iter_mut().find(|slot| slot.contains(key)) {
+            slot.select(key);
+            self.shared.lsp.borrow_mut().focus(Some(key));
+            self.active = Some(key);
+            self.activations += 1;
             slot.active_at = self.activations;
         }
     }
@@ -589,9 +617,10 @@ impl Winc {
     fn settle(&mut self) -> (Vec<Request>, bool) {
         self.deliver_lsp();
         self.sync_config();
+        self.advance_project_closes();
         self.drop_closed();
-        for slot in &mut self.windows {
-            slot.app.finish_waiting();
+        for project in self.projects_mut() {
+            project.app.finish_waiting();
         }
         let exit = self.advance_quit();
         self.refresh_shared();
@@ -606,7 +635,7 @@ impl Winc {
         let mut dropped = None;
         requests.retain(|request| match request {
             Request::Recent(from, change) => {
-                for slot in &mut self.windows {
+                for slot in self.projects_mut() {
                     if Some(slot.key) != *from {
                         slot.app.receive_recent_change(change);
                     }
@@ -614,7 +643,7 @@ impl Winc {
                 false
             }
             Request::Moved(from, to) => {
-                for slot in &mut self.windows {
+                for slot in self.projects_mut() {
                     slot.app.moved_elsewhere(from, to);
                 }
                 false
@@ -642,10 +671,11 @@ impl Winc {
     /// 一个窗口的处理可能产生交给其他窗口的事件（例如释放一个 URI），重复到没有新事件为止，
     /// 次数不超过窗口数加 1。
     fn deliver_lsp(&mut self) {
-        for _ in 0..=self.windows.len() {
+        let shared = Rc::clone(&self.shared);
+        for _ in 0..=self.projects().count() {
             let mut delivered = false;
-            for slot in &mut self.windows {
-                if self.shared.lsp.borrow().has_mail(Some(slot.key)) {
+            for slot in self.projects_mut() {
+                if shared.lsp.borrow().has_mail(Some(slot.key)) {
                     slot.app.receive_lsp();
                     delivered = true;
                 }
@@ -672,18 +702,17 @@ impl Winc {
 
     /// 某个窗口改了设置（[`App::config_rev`] 变了）：把它的配置发给其他窗口。
     fn sync_config(&mut self) {
-        let changed = self
-            .windows
-            .iter()
-            .position(|s| s.app.store.config_rev != s.config_rev);
-        let Some(from) = changed else {
+        let Some(from) = self
+            .projects()
+            .find(|s| s.app.store.config_rev != s.config_rev)
+        else {
             return;
         };
-        let config = self.windows[from].app.config.clone();
+        let (key, config) = (from.key, from.app.config.clone());
         // 一并同步配置文件的内容：该窗口写入失败时，未写入的项在之后任一窗口写回时仍算作修改。
-        let saved = self.windows[from].app.store.saved_config.clone();
-        for (i, slot) in self.windows.iter_mut().enumerate() {
-            if i != from {
+        let saved = from.app.store.saved_config.clone();
+        for slot in self.projects_mut() {
+            if slot.key != key {
                 slot.app.store.saved_config = saved.clone();
                 slot.app.adopt_config(config.clone());
             }
@@ -721,7 +750,7 @@ impl Winc {
             *self.shared.windows.borrow_mut() = fresh.collect();
         }
         let roots = || {
-            self.windows.iter().filter_map(|slot| {
+            self.projects().filter_map(|slot| {
                 let root = slot.app.editor.root()?;
                 Some((slot.key, root))
             })
@@ -739,7 +768,7 @@ impl Winc {
             *self.shared.roots.borrow_mut() = fresh.collect();
         }
         let extra = || {
-            self.windows.iter().flat_map(|slot| {
+            self.projects().flat_map(|slot| {
                 let workspace = slot.app.editor.workspace.as_ref();
                 let folders = workspace.map_or(&[][..], |w| w.extra_folders());
                 folders.iter().map(move |folder| (slot.key, folder))
@@ -756,7 +785,8 @@ impl Winc {
             *self.shared.extra.borrow_mut() = fresh.collect();
         }
         let projects = || {
-            (self.windows.iter()).filter_map(|slot| slot.app.editor.workspace.as_ref()?.project())
+            self.projects()
+                .filter_map(|slot| slot.app.editor.workspace.as_ref()?.project())
         };
         if !(self.shared.projects.borrow().iter()).eq(projects()) {
             let fresh = projects().map(Path::to_path_buf);
@@ -764,7 +794,7 @@ impl Winc {
         }
         // 逐项比较，没有变化时不分配内存；耗时与各窗口打开的文档数成正比。
         let documents = || {
-            self.windows.iter().flat_map(|slot| {
+            self.projects().flat_map(|slot| {
                 let paths = slot.app.editor.documents.iter();
                 paths.filter_map(|doc| Some((slot.key, doc.path.as_deref()?)))
             })
@@ -817,14 +847,15 @@ impl Winc {
                         self.new_window(event_loop, Some(folder), None, false);
                     }
                     Request::Focus(key, token) => {
+                        self.activate(key);
                         if let Some(app) = self.by_key(key) {
                             if token.is_some() {
                                 app.set_activation(token);
                             }
                             app.raise();
                         }
-                        self.activate(key);
                     }
+                    Request::Project(request) => self.project_request(Some(event_loop), request),
                     // 已在 `settle` 里处理。
                     Request::Recent(..)
                     | Request::Moved(..)
@@ -964,10 +995,21 @@ impl Winc {
         let chosen: Vec<Target> = targets.iter().cloned().chain(rights).collect();
         let key = match self.window_for(&chosen) {
             Ok(key) => key,
-            Err(folder) => {
-                self.new_window(event_loop, folder, token.take(), true);
-                self.active_key()?
+            Err(Some(folder))
+                if targets.len() == 1
+                    && diffs.is_empty()
+                    && merges.is_empty()
+                    && let Some(key) = self.active_key()
+                    && let Some(app) = self.by_key(key)
+                    && app.editor.root().is_some()
+                    && app.config.open_folder_in_new_window != Some(true) =>
+            {
+                app.set_activation(token);
+                app.raise();
+                app.open_folder(&folder);
+                return None;
             }
+            Err(folder) => self.new_window(event_loop, folder, token.take(), true)?,
         };
         self.activate(key);
         if let Some(app) = self.by_key(key) {
@@ -1039,7 +1081,9 @@ impl Winc {
             return inside.or_else(|| self.local_window()).ok_or(None);
         }
         let key = match (&folder, &file) {
-            (Some(folder), _) => self.shared.window_with(&root(folder), None),
+            (Some(folder), _) => self
+                .project_with(folder)
+                .or_else(|| self.shared.window_with(&root(folder), None)),
             (None, Some(file)) => (self.shared.window_containing(file)).or(self.active_key()),
             (None, None) => self.active_key(),
         };
@@ -1090,10 +1134,8 @@ impl Winc {
         cascade: bool,
     ) -> Option<WindowKey> {
         let folder = folder.map(|f| winc_editor::given_path(&f));
-        if let Some(key) = folder
-            .as_ref()
-            .and_then(|f| self.shared.window_with(f, None))
-        {
+        if let Some(key) = folder.as_deref().and_then(|f| self.project_with(f)) {
+            self.activate(key);
             if let Some(app) = self.by_key(key) {
                 app.set_activation(token);
                 app.raise();
@@ -1140,6 +1182,31 @@ impl Winc {
             let from = app.cascade_from().filter(|_| cascade);
             Some((app.config.clone(), from, Some(app.fonts())))
         });
+        let (key, mut app) = self.build_project(template, from)?;
+        app.opening.fullscreen = fullscreen;
+        self.add(key, app);
+        self.activate(key);
+        let app = self.by_key(key)?;
+        match &folder {
+            Some(folder) => app.open_folder_now(folder),
+            None => app.show_startup_view(),
+        }
+        app.set_activation(token);
+        app.resumed(event_loop);
+        self.refresh_shared();
+        Some(key)
+    }
+
+    /// 创建项目实例，调用方决定将其放在现有窗口还是新建窗口。
+    fn build_project(
+        &mut self,
+        template: Template,
+        from: Option<(
+            winc_config::Config,
+            Option<((f64, f64), f64)>,
+            Option<FontSystem>,
+        )>,
+    ) -> Option<(WindowKey, App)> {
         let (config, cascade, fonts) = from.unwrap_or_default();
         // 同一进程中新开的窗口复用来源窗口的字体和字形缓存，两者配置相同，无需重新加载。
         let fonts = match fonts.map_or_else(|| FontSystem::new(&font_set(&config)), Ok) {
@@ -1172,23 +1239,12 @@ impl Winc {
         app.store.state_path = template.state_path;
         app.backup.root = template.backup_root;
         app.opening.cascade = cascade;
-        app.opening.fullscreen = fullscreen;
-        self.add(key, app);
-        self.activate(key);
-        let app = self.by_key(key)?;
-        match &folder {
-            Some(folder) => app.open_folder_now(folder),
-            None => app.show_startup_view(),
-        }
-        app.set_activation(token);
-        app.resumed(event_loop);
-        self.refresh_shared();
-        Some(key)
+        Some((key, app))
     }
 
     /// 各窗口下一次要醒来的时刻里最早的一个。
     fn next_wake(&mut self) -> Option<Instant> {
-        let wakes = self.windows.iter_mut().filter_map(|slot| slot.app.tick());
+        let wakes = self.projects_mut().filter_map(|slot| slot.app.tick());
         wakes.min()
     }
 }
@@ -1225,7 +1281,7 @@ impl ApplicationHandler<Envelope> for Winc {
                 }
             }
             UserEvent::SystemThemeChanged(theme) => {
-                for slot in &mut self.windows {
+                for slot in self.projects_mut() {
                     slot.app.system_theme_changed(theme);
                 }
             }
@@ -1237,7 +1293,7 @@ impl ApplicationHandler<Envelope> for Winc {
             }
             // 连接由各窗口共用，每个窗口都处理。
             UserEvent::RemoteShells => {
-                for slot in &mut self.windows {
+                for slot in self.projects_mut() {
                     slot.app.user_event(event_loop, UserEvent::RemoteShells);
                 }
             }
@@ -1301,7 +1357,7 @@ impl ApplicationHandler<Envelope> for Winc {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let wake = self.next_wake();
-        let ask = self.windows.iter().any(|slot| slot.app.asks_before_quit());
+        let ask = self.projects().any(|slot| slot.app.asks_before_quit());
         self.shared.ask_on_quit.store(ask, Ordering::Relaxed);
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }

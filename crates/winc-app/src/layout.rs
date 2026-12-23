@@ -53,6 +53,8 @@ pub struct Layout {
     pub sidebar_button: Rect,
     /// 编辑区卡片顶部的顶栏。
     pub top_bar: Rect,
+    /// 项目标签栏；一个项目时为空。
+    pub project_bar: Rect,
     /// 顶栏右端的窗口按钮（最小化、最大化、关闭），由应用绘制标题栏时才有，否则为空矩形；由
     /// `App::relayout` 放置。
     pub controls: Rect,
@@ -119,8 +121,9 @@ impl Layout {
     /// - `picker_rows`：快速打开面板的结果行数，0 为关闭。
     /// - `gutter_width`：行号栏的宽度。
     /// - `status_height`：窗口底部留给状态栏的高度。
+    /// - `projects`：是否在顶栏上方留出一行项目标签。
     #[allow(clippy::too_many_arguments)]
-    pub fn compute(
+    pub(crate) fn compute(
         width: f32,
         height: f32,
         panel_width: f32,
@@ -129,7 +132,10 @@ impl Layout {
         picker_rows: usize,
         gutter_width: f32,
         status_height: f32,
+        projects: bool,
     ) -> Layout {
+        let project_height = if projects { TOP_BAR } else { 0.0 };
+        let top_end = TOP_BAR_END + project_height;
         let window = Rect::new(0.0, 0.0, width, height);
         let status = Rect::new(0.0, height - status_height, width, status_height);
         let body_h = status.y.max(0.0);
@@ -146,11 +152,11 @@ impl Layout {
         let m = ISLAND_MARGIN;
         let sidebar = Rect::new(
             side_x + m,
-            m,
+            m + project_height,
             full_w - m - ISLAND_GAP / 2.0,
-            (body_h - m).max(0.0),
+            (body_h - m - project_height).max(0.0),
         );
-        let sidebar_header = Rect::new(sidebar.x, TOP_BAR_END, sidebar.w, SIDEBAR_HEADER);
+        let sidebar_header = Rect::new(sidebar.x, top_end, sidebar.w, SIDEBAR_HEADER);
         let tree = Rect::new(
             sidebar.x,
             sidebar_header.bottom(),
@@ -165,12 +171,12 @@ impl Layout {
         // 编辑区卡片从侧栏卡片右侧的间距之后开始；侧栏隐藏时与窗口左边缘相隔 `ISLAND_MARGIN`。
         let main_x = (visible_w + ISLAND_GAP / 2.0).max(m);
         let main_w = (width - m - main_x).max(0.0);
-        let top_bar = Rect::new(main_x, m, main_w, TOP_BAR);
+        let top_bar = Rect::new(main_x, m + project_height, main_w, TOP_BAR);
 
         // 侧栏开关固定在红绿灯右侧，侧栏展开、收起和动画期间位置不变，连续点击时无需重新定位。
         // 侧栏收起时标签从开关右侧开始，与开关相隔 `TAB_GAP`，和标签之间的间距相同；
         // 侧栏展开时开关右边是视图切换图标（`view_tabs`）。
-        let button_y = m + (TOP_BAR - BUTTON) / 2.0;
+        let button_y = m + project_height + (TOP_BAR - BUTTON) / 2.0;
         let sidebar_button = Rect::new(
             first_button_x(icons::SIDEBAR_WIDTH),
             button_y,
@@ -181,12 +187,12 @@ impl Layout {
         // 标签栏延伸到顶栏右端：查找由快捷键打开，设置的入口位于菜单栏和命令面板中。
         let tabs = Rect::new(
             tabs_x,
-            m,
+            top_bar.y,
             (top_bar.right() - 8.0 - tabs_x).max(0.0),
             TOP_BAR,
         );
 
-        let editor = Rect::new(main_x, TOP_BAR_END, main_w, (body_h - TOP_BAR_END).max(0.0));
+        let editor = Rect::new(main_x, top_end, main_w, (body_h - top_end).max(0.0));
         let gutter = Rect::new(editor.x, editor.y, gutter_width, editor.h);
         let text = Rect::new(
             gutter.right(),
@@ -227,6 +233,7 @@ impl Layout {
             splitter,
             sidebar_button,
             top_bar,
+            project_bar: Rect::new(m, m, (width - 2.0 * m).max(0.0), project_height),
             controls: Rect::default(),
             tabs,
             preview: Rect::default(),

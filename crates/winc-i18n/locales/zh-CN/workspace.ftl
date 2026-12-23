@@ -83,6 +83,13 @@ workspace-tree-drag-copy = 复制 { $name }
 
 ## 打开目录
 
+workspace-project-untitled = 未命名工作区
+workspace-project-open-here = 当前窗口标签页
+workspace-project-open-detail = 在当前窗口中为新项目添加标签，或为它打开单独的窗口。「{ $current }」将保持打开。
+workspace-project-close = 关闭
+workspace-project-close-others = 关闭其他项目
+workspace-project-detach = 移到新窗口
+workspace-project-merge = 合并所有项目窗口
 workspace-open-folder-where = 要在何处打开「{ $name }」？
 workspace-open-folder-where-detail = 在此窗口中打开将关闭「{ $current }」及其标签页和终端。
 workspace-open-folder-this-window = 此窗口

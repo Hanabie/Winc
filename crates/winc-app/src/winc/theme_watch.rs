@@ -185,6 +185,7 @@ impl Winc {
         if self
             .windows
             .iter()
+            .flat_map(Slot::projects)
             .any(|slot| slot.app.themes_edited_at.is_some_and(|time| time > started))
         {
             if let Some(watcher) = &self.theme_watcher {
@@ -195,7 +196,7 @@ impl Winc {
         if *template.themes != themes {
             template.themes = Arc::new(themes);
         }
-        for slot in &mut self.windows {
+        for slot in self.windows.iter_mut().flat_map(Slot::projects_mut) {
             if slot.app.themes != template.themes {
                 slot.app.reload_themes(Arc::clone(&template.themes));
             } else {

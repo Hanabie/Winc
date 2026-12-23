@@ -11,6 +11,91 @@ pub(in crate::view) fn draw_top_bar(app: &mut App, frame: &mut Frame<'_>) {
     draw_tabs(app, frame);
 }
 
+/// 绘制项目标签、添加按钮和跟随鼠标的拖动预览。
+pub(in crate::view) fn draw_project_tabs(app: &App, frame: &mut Frame<'_>) {
+    if !app.project_tabs.visible() {
+        return;
+    }
+    let bar = app.layout.project_bar;
+    let (tabs, plus, view) = app.project_tab_geometry();
+    let (x, y) = app.project_tab_pointer();
+    let p = &*app.palette;
+    frame.rect_clipped(bar, RADIUS_TAB, p.editor_bg, bar);
+    let mut lifted = None;
+    for ((key, tab), (_, name)) in tabs.zip(&app.project_tabs.labels) {
+        let active = Some(key) == app.link.key;
+        let hover = app.cursor_inside() && tab.intersect(view).contains(x, y);
+        let close = App::project_tab_close_rect(tab);
+        if app.project_tabs.lifted() == Some(key) {
+            lifted = Some((tab, name));
+        }
+        draw_tab_fill(frame, p, tab, active, hover, view);
+        if tab.w > 36.0 {
+            let mark = name
+                .chars()
+                .next()
+                .unwrap_or('?')
+                .to_uppercase()
+                .to_string();
+            let badge = Rect::new(tab.x + 5.0, tab.y + 4.0, 19.0, tab.h - 8.0);
+            frame.rect_clipped(badge, RADIUS_TAB, p.hover, tab.intersect(view));
+            ui_text(
+                frame,
+                app,
+                badge.x + 4.0,
+                badge,
+                &mark,
+                p.accent,
+                badge.intersect(view),
+            );
+            let text = Rect::new(
+                badge.right() + 5.0,
+                tab.y,
+                (close.x - badge.right() - 7.0).max(0.0),
+                tab.h,
+            );
+            ui_text(
+                frame,
+                app,
+                text.x,
+                tab,
+                name,
+                if active { p.text } else { p.text_muted },
+                text.intersect(view),
+            );
+        }
+        draw_tab_close(
+            frame,
+            p,
+            close,
+            hover && close.contains(x, y),
+            tab.intersect(view),
+        );
+    }
+    draw_button(
+        frame,
+        p,
+        plus,
+        bar,
+        app.cursor_inside() && plus.contains(x, y),
+        false,
+    );
+    icons::plus(frame, center(plus), 9.0, p.text_muted, bar);
+    if let Some((tab, name)) = lifted {
+        let preview = Rect::new(x + 10.0, y + 10.0, tab.w.max(80.0), tab.h);
+        frame.rect_clipped(preview, RADIUS_TAB, p.tab_fill, app.layout.window);
+        ui_text(
+            frame,
+            app,
+            preview.x + 8.0,
+            preview,
+            name,
+            p.text,
+            preview.intersect(app.layout.window),
+        );
+    }
+}
+
 /// 绘制顶栏右端的窗口按钮（最小化、最大化或还原、关闭），由应用绘制标题栏时才有。
 ///
 /// 和顶栏上其他按钮一样，悬停时铺浅色；关闭按钮悬停时铺错误色、图标换成白色，提示点击会

@@ -58,7 +58,7 @@ impl App {
     /// 没有设置时弹出提示框询问。其余情况同 [`Self::switch_folder`]。
     /// `path` 可以是项目文件（见 [`super::project`]），按其第一个目录判断；该目录位于未连接的
     /// 远端主机时先连接，再打开项目。
-    pub(in crate::app) fn open_folder(&mut self, path: &Path) {
+    pub(crate) fn open_folder(&mut self, path: &Path) {
         let Some((root, project)) = self.folder_target(path) else {
             return;
         };
@@ -88,19 +88,18 @@ impl App {
         }
         match self.config.open_folder_in_new_window {
             Some(true) => self.new_window(Some(target)),
-            Some(false) => self.switch_folder(&target),
+            Some(false) => self.open_in_project_tab(&target),
             None => self.ask_open_folder(target),
         }
     }
 
-    /// 询问在新窗口还是此窗口打开目录 `target`，或者把它加入当前项目。
+    /// 询问在新窗口还是在此窗口的新标签打开目录 `target`。
     ///
-    /// 按钮从右向左为「此窗口」（↩）、「新窗口」、「添加到此项目」、「取消」（Esc），上方是
-    /// 「不再询问」勾选框；「添加到此项目」仅在 `target` 可加入当前项目时出现，选择它不记录
-    /// 「不再询问」。
-    /// 没有窗口（测试中）时直接在此窗口打开。
+    /// 按钮从右向左为「当前窗口标签页」（↩）、「新窗口」、「取消」（Esc），上方是
+    /// 「不再询问」勾选框。
+    /// 临时打开模式沿用原窗口。
     fn ask_open_folder(&mut self, target: PathBuf) {
-        if self.window.handle.is_some() {
+        if self.link.shared.can_open_project_tabs() || self.window.handle.is_some() {
             use crate::app::AlertButton;
             use winc_i18n::t;
 
@@ -108,19 +107,14 @@ impl App {
             let current = self.editor.root().map(winc_editor::display_name);
             let message = t!("workspace-open-folder-where", name = name);
             let detail = t!(
-                "workspace-open-folder-where-detail",
+                "workspace-project-open-detail",
                 current = current.unwrap_or_default()
             );
-            let attach =
-                (self.editor.workspace.as_ref()).is_some_and(|ws| ws.can_add_folder(&target));
-            let mut buttons = vec![
-                AlertButton::new(t!("workspace-open-folder-this-window")),
+            let buttons = vec![
+                AlertButton::new(t!("workspace-project-open-here")),
                 AlertButton::new(t!("workspace-open-folder-new-window")),
+                AlertButton::cancel(t!("common-cancel")),
             ];
-            if attach {
-                buttons.push(AlertButton::new(t!("workspace-open-folder-attach")));
-            }
-            buttons.push(AlertButton::cancel(t!("common-cancel")));
             let asked = Some((t!("workspace-tree-dont-ask"), false));
             self.show_alert(
                 &message,
@@ -129,7 +123,6 @@ impl App {
                 asked,
                 move |index, never| match index {
                     0 | 1 => Some(UserEvent::OpenFolderIn(target.clone(), index == 1, never)),
-                    2 if attach => Some(UserEvent::AttachFolder(target.clone())),
                     _ => None,
                 },
             );
@@ -155,6 +148,16 @@ impl App {
         }
         if new_window {
             self.new_window(Some(path.to_path_buf()));
+        } else {
+            self.open_in_project_tab(path);
+        }
+    }
+
+    fn open_in_project_tab(&mut self, path: &Path) {
+        if let Some(key) = self.link.key
+            && self.link.shared.can_open_project_tabs()
+        {
+            self.request_project(crate::winc::ProjectRequest::Open(key, path.to_path_buf()));
         } else {
             self.switch_folder(path);
         }

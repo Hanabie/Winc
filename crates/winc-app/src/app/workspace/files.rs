@@ -1104,6 +1104,7 @@ impl App {
             Pick::ExportSettings => (EXPORTED_SETTINGS.to_owned(), None),
             Pick::Open
             | Pick::OpenFolder
+            | Pick::ProjectTab
             | Pick::WslFolder(_)
             | Pick::WorktreeFolder
             | Pick::AddFolder
@@ -1138,6 +1139,7 @@ impl App {
                     types: SETTINGS_EXTENSIONS,
                 },
                 Pick::OpenFolder
+                | Pick::ProjectTab
                 | Pick::FolderOf(_)
                 | Pick::WslFolder(_)
                 | Pick::WorktreeFolder
@@ -1209,6 +1211,7 @@ impl App {
                     (choose, t!("workspace-remote-dialog-key-choose"))
                 }
                 Pick::OpenFolder
+                | Pick::ProjectTab
                 | Pick::FolderOf(_)
                 | Pick::WslFolder(_)
                 | Pick::WorktreeFolder
@@ -1268,7 +1271,7 @@ impl App {
                 Pick::Open | Pick::BackgroundImage => t!("cmd-open-file"),
                 Pick::OpenProject => t!("cmd-open-project"),
                 Pick::KeyFile => t!("workspace-remote-dialog-key-choose"),
-                Pick::OpenFolder | Pick::FolderOf(_) | Pick::WorktreeFolder => {
+                Pick::OpenFolder | Pick::ProjectTab | Pick::FolderOf(_) | Pick::WorktreeFolder => {
                     t!("cmd-open-folder")
                 }
                 Pick::AddFolder => t!("cmd-add-folder"),
@@ -1319,6 +1322,7 @@ impl App {
                     | Pick::ImportTheme
                     | Pick::ImportSettings => dialog.pick_file(),
                     Pick::OpenFolder
+                    | Pick::ProjectTab
                     | Pick::FolderOf(_)
                     | Pick::WslFolder(_)
                     | Pick::WorktreeFolder
@@ -1367,6 +1371,7 @@ impl App {
             Pick::SaveAs(_) => self.closing.continuation.take(),
             Pick::Open
             | Pick::OpenFolder
+            | Pick::ProjectTab
             | Pick::FolderOf(_)
             | Pick::WslFolder(_)
             | Pick::WorktreeFolder
@@ -1386,6 +1391,11 @@ impl App {
         match kind {
             Pick::Open => self.open_from_outside(&path),
             Pick::OpenFolder | Pick::FolderOf(_) | Pick::WslFolder(_) => self.open_path(&path),
+            Pick::ProjectTab => {
+                if let Some(key) = self.link.key {
+                    self.request_project(crate::winc::ProjectRequest::Open(key, path));
+                }
+            }
             Pick::WorktreeFolder => self.worktree_folder_picked(path),
             Pick::AddFolder => self.add_folder(&path),
             Pick::BackgroundImage => self.set_background_image(Some(path)),

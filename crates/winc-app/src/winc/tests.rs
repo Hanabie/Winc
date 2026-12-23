@@ -4,6 +4,15 @@
 use super::*;
 
 impl Winc {
+    pub(crate) fn project_request_for_test(&mut self, request: Request) {
+        match request {
+            Request::Project(project) => self.project_request(None, project),
+            Request::Focus(key, _) => self.activate(key),
+            request => panic!("未处理的窗口请求：{request:?}"),
+        }
+        self.refresh_shared();
+    }
+
     /// 加入一个窗口，返回分到的编号（测试没有事件循环，用不到代理）。
     pub(crate) fn add_detached(&mut self, app: App) -> WindowKey {
         let (key, _) = self.reserve();

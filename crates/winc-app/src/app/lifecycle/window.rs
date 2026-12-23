@@ -236,7 +236,7 @@ impl App {
     /// 窗口建不起来（系统窗口或渲染器）：还有别的窗口时只放弃这一个（标成关掉，应用层去掉它），
     /// 否则结束。
     pub(super) fn give_up_window(&mut self, event_loop: &ActiveEventLoop) {
-        if self.link.shared.others() {
+        if self.link.shared.others() || self.opening.project_detached {
             self.window.handle = None;
             self.window.hidden = true;
         } else {
@@ -411,8 +411,18 @@ impl App {
         // ⌘P 面板高度随结果数变化：至少一行（显示「正在整理文件…」「没有匹配」），最多
         // `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
         let picker_rows = if self.overlays.picker.open {
-            let room =
-                (h - status_height - TOP_BAR_END - BAR_HEIGHT - 2.0 * PICKER_PAD - 16.0).max(0.0);
+            let room = (h
+                - status_height
+                - TOP_BAR_END
+                - if self.project_tabs.visible() {
+                    TOP_BAR
+                } else {
+                    0.0
+                }
+                - BAR_HEIGHT
+                - 2.0 * PICKER_PAD
+                - 16.0)
+                .max(0.0);
             let most = ((room / PICKER_ROW).floor() as usize).clamp(1, PICKER_MAX_ROWS);
             self.overlays.picker.hits.len().clamp(1, most)
         } else {
@@ -428,6 +438,7 @@ impl App {
             picker_rows,
             self.gutter_width(),
             status_height,
+            self.project_tabs.visible(),
         );
         // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
         // 字形才有笔画可见。

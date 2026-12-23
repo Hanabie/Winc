@@ -111,7 +111,7 @@ pub struct Config {
     /// 「在文件中查找」打开在哪里；没写时按键位方案：`idea` 为对话框，否则为侧栏。
     pub find_in_files: Option<SearchStyle>,
     /// 已经打开了目录的窗口里再打开另一个目录时，`true` 在新窗口打开，`false` 在此窗口打开
-    /// （替换当前目录）；没写时每次询问。
+    /// （新建项目标签）；没写时每次询问。
     ///
     /// 提示框上勾选「不再询问」后写入当时的选择。
     pub open_folder_in_new_window: Option<bool>,

@@ -5,7 +5,219 @@
 //! （`settle_for_test`）。
 
 use super::*;
-use crate::winc::{Request, Winc};
+use crate::winc::{ProjectRequest, Request, Winc, WindowKey};
+
+fn project_window(name: &str) -> (Winc, WindowKey, PathBuf, crate::winc::Template) {
+    let folder = search_folder(name);
+    let template = crate::winc::Template {
+        config_path: Some(folder.join("settings.json")),
+        state_path: Some(folder.join("state.json")),
+        backup_root: None,
+        themes: Arc::new(Themes::built_in()),
+    };
+    let mut winc = Winc::new(None, Some(template.clone()));
+    let key = winc.add_detached(app_with(&folder, false));
+    winc.app(key).store.config_path = template.config_path.clone();
+    (winc, key, folder, template)
+}
+
+fn project_event(winc: &mut Winc, request: ProjectRequest) {
+    winc.project_request_for_test(Request::Project(request));
+    winc.settle_for_test();
+}
+
+#[test]
+fn project_tabs_expand_switch_and_deduplicate_without_losing_edits() {
+    let (mut winc, a, first, _) = project_window("project-tabs-display");
+    let second = search_folder("project-tabs-display-second");
+    assert_eq!(winc.app(a).layout.project_bar.h, 0.0);
+    winc.app(a).open_path(&first.join("src/main.rs"));
+    winc.app(a).run(Command::Insert("// 保留的修改\n".into()));
+    project_event(&mut winc, ProjectRequest::Open(a, second.clone()));
+    let b = winc.keys()[0];
+    assert_ne!(a, b);
+    let app = winc.app(b);
+    app.window.controls = true;
+    app.relayout();
+    let bar = app.layout.project_bar;
+    assert!(bar.h > 0.0 && app.layout.top_bar.y >= bar.bottom());
+    assert!(app.layout.controls.y < app.layout.top_bar.y);
+    let tab = app.project_tab_geometry().0.next().unwrap().1;
+    app.on_mouse_move(tab.x + 8.0, tab.y + tab.h / 2.0);
+    app.on_mouse_down(winit::event::MouseButton::Left);
+    app.on_mouse_up(winit::event::MouseButton::Left);
+    for request in winc.settle_for_test().0 {
+        winc.project_request_for_test(request);
+    }
+    assert_eq!(winc.keys(), [a]);
+    assert!(winc.app(a).editor.active().unwrap().is_dirty());
+
+    project_event(&mut winc, ProjectRequest::Open(a, second.clone()));
+    assert_eq!(winc.keys(), [b]);
+    assert_eq!(winc.app(b).project_tab_geometry().0.count(), 2);
+    project_event(&mut winc, ProjectRequest::Close(b));
+    assert_eq!(winc.keys(), [a]);
+    assert_eq!(winc.app(a).layout.project_bar.h, 0.0);
+    assert!(winc.app(a).editor.active().unwrap().is_dirty());
+    drop(winc);
+    let _ = std::fs::remove_dir_all(first);
+    let _ = std::fs::remove_dir_all(second);
+}
+
+#[test]
+fn project_open_question_remembers_the_selected_mode() {
+    let (mut winc, a, first, template) = project_window("project-tabs-preference");
+    let second = search_folder("project-tabs-preference-second");
+    winc.app(a).open_path(&second);
+    assert!(winc.settle_for_test().0.is_empty());
+    let app = winc.app(a);
+    use winit::keyboard::{Key, NamedKey};
+    assert!(app.alert_key(&Key::Named(NamedKey::Space), false));
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    let config = Config::load_from(template.config_path.as_deref().unwrap()).0;
+    assert_eq!(config.open_folder_in_new_window, Some(false));
+    for request in winc.settle_for_test().0 {
+        winc.project_request_for_test(request);
+    }
+    let b = winc.keys()[0];
+    assert_ne!(a, b);
+    assert_eq!(winc.app(b).config.open_folder_in_new_window, Some(false));
+    assert!(!winc.app(b).alert_key(&Key::Named(NamedKey::Escape), false));
+    winc.app(b).set_project_open_mode(1);
+    let config = Config::load_from(template.config_path.as_deref().unwrap()).0;
+    assert_eq!(config.open_folder_in_new_window, Some(true));
+    winc.app(b).set_project_open_mode(0);
+    let config = Config::load_from(template.config_path.as_deref().unwrap()).0;
+    assert_eq!(config.open_folder_in_new_window, None);
+    drop(winc);
+    let _ = std::fs::remove_dir_all(first);
+    let _ = std::fs::remove_dir_all(second);
+}
+
+#[test]
+fn project_windows_merge_reorder_detach_and_restore() {
+    let (mut winc, a, first, template) = project_window("project-tabs-restore");
+    let second = search_folder("project-tabs-restore-second");
+    let third = search_folder("project-tabs-restore-third");
+    let b = winc.add_detached(app_with(&second, false));
+    project_event(&mut winc, ProjectRequest::Open(b, third.clone()));
+    let c = winc.keys()[1];
+    project_event(&mut winc, ProjectRequest::Merge(a));
+    assert_eq!(winc.keys(), [a]);
+    let app = winc.app(a);
+    let (source, target) = {
+        let (tabs, _, _) = app.project_tab_geometry();
+        let rectangles: std::collections::HashMap<_, _> = tabs.collect();
+        (rectangles[&c], rectangles[&a])
+    };
+    let left = winit::event::MouseButton::Left;
+    app.pointer.cursor_inside = true;
+    app.on_mouse_move(source.x + 8.0, source.y + source.h / 2.0);
+    app.on_mouse_down(left);
+    app.on_mouse_move(target.x + 8.0, target.y + target.h / 2.0);
+    app.on_mouse_up(left);
+    for request in winc.settle_for_test().0 {
+        winc.project_request_for_test(request);
+    }
+    project_event(&mut winc, ProjectRequest::Detach(b));
+    assert_eq!(winc.keys(), [a, b]);
+    assert_eq!(winc.app(b).project_tab_geometry().0.count(), 0);
+    project_event(&mut winc, ProjectRequest::Merge(a));
+    project_event(&mut winc, ProjectRequest::Select(c));
+    winc.remember_windows_for_test();
+    let groups = State::load_from(template.state_path.as_deref().unwrap()).project_windows;
+    let expected = [third.clone(), first.clone(), second.clone()]
+        .map(|p| winc_config::files::canonicalize(&p).unwrap());
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].projects, expected);
+    assert_eq!(groups[0].active, 0);
+    let mut restored = Winc::new(None, Some(template));
+    let c = restored.add_detached(app_with(&third, false));
+    restored.restore_project_windows(groups);
+    for request in restored.settle_for_test().0 {
+        restored.project_request_for_test(request);
+    }
+    assert_eq!(restored.keys(), [c]);
+    let order: Vec<_> = restored
+        .app(c)
+        .project_tab_geometry()
+        .0
+        .map(|(key, _)| key)
+        .collect();
+    let roots: Vec<_> = order
+        .into_iter()
+        .map(|key| restored.app(key).session_key().unwrap())
+        .collect();
+    assert_eq!(roots, expected);
+    drop((winc, restored));
+    for path in [first, second, third] {
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
+
+#[test]
+fn closing_a_project_and_quitting_check_their_respective_projects() {
+    let (mut winc, a, first, _) = project_window("project-tabs-close");
+    let second = search_folder("project-tabs-close-second");
+    project_event(&mut winc, ProjectRequest::Open(a, second.clone()));
+    let b = winc.keys()[0];
+    for key in [a, b] {
+        let app = winc.app(key);
+        app.config.hot_exit = Some(false);
+        app.new_file();
+        app.run(Command::Insert("未保存".into()));
+    }
+    project_event(&mut winc, ProjectRequest::CloseOthers(a));
+    assert!(winc.app(b).closing_pending());
+    assert!(!winc.app(a).closing_pending());
+    winc.app(b).answer_save_prompt(SaveChoice::Cancel);
+    winc.settle_for_test();
+    assert_eq!(winc.app(b).project_tab_geometry().0.count(), 2);
+
+    winc.app(b).request_quit();
+    winc.app(b).answer_save_prompt(SaveChoice::Discard);
+    assert!(!winc.settle_for_test().1);
+    assert!(winc.app(a).closing_pending());
+    winc.app(a).answer_save_prompt(SaveChoice::Cancel);
+    assert!(!winc.settle_for_test().1);
+    assert_eq!(winc.keys(), [b]);
+    assert_eq!(winc.app(b).project_tab_geometry().0.count(), 2);
+    drop(winc);
+    let _ = std::fs::remove_dir_all(first);
+    let _ = std::fs::remove_dir_all(second);
+}
+
+#[test]
+fn closing_a_grouped_window_checks_every_project_and_leaves_other_windows_open() {
+    let (mut winc, a, first, _) = project_window("project-tabs-group-close");
+    let second = search_folder("project-tabs-group-close-second");
+    let other = winc.add_detached(blank_app(false));
+    project_event(&mut winc, ProjectRequest::Open(a, second.clone()));
+    let b = winc.keys()[0];
+    for key in [a, b] {
+        let app = winc.app(key);
+        app.config.hot_exit = Some(false);
+        app.new_file();
+        app.run(Command::Insert("未保存".into()));
+    }
+    winc.app(b).request_close_window();
+    for request in winc.settle_for_test().0 {
+        winc.project_request_for_test(request);
+    }
+    assert!(!winc.settle_for_test().1);
+    assert!(winc.app(b).closing_pending());
+    assert!(!winc.app(a).closing_pending());
+    winc.app(b).answer_save_prompt(SaveChoice::Discard);
+    assert!(!winc.settle_for_test().1);
+    assert!(winc.app(a).closing_pending());
+    winc.app(a).answer_save_prompt(SaveChoice::Cancel);
+    assert!(!winc.settle_for_test().1);
+    assert_eq!(winc.keys(), [b, other]);
+    assert_eq!(winc.app(b).project_tab_geometry().0.count(), 2);
+    drop(winc);
+    let _ = std::fs::remove_dir_all(first);
+    let _ = std::fs::remove_dir_all(second);
+}
 
 /// 两个窗口：第一个开着 `name` 目录里的 `src/main.rs`，第二个在开始页。
 fn two_windows(

@@ -92,6 +92,13 @@ workspace-tree-drag-copy = Copy { $name }
 
 ## Open folder
 
+workspace-project-untitled = Untitled Workspace
+workspace-project-open-here = Current Window Tab
+workspace-project-open-detail = Add a tab to this window or open a separate window. “{ $current }” will stay open.
+workspace-project-close = Close
+workspace-project-close-others = Close Other Projects
+workspace-project-detach = Move to New Window
+workspace-project-merge = Merge All Project Windows
 workspace-open-folder-where = Where do you want to open “{ $name }”?
 workspace-open-folder-where-detail = Opening it in this window closes “{ $current }” and its tabs and terminals.
 workspace-open-folder-this-window = This Window

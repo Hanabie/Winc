@@ -100,6 +100,7 @@ impl App {
             blink: Default::default(),
             ime: Default::default(),
             layout: Layout::default(),
+            project_tabs: Default::default(),
             tabs: TabBar::default(),
             tab_switch: Default::default(),
             panes: Default::default(),
@@ -260,6 +261,7 @@ impl App {
                 shared: Default::default(),
             },
             opening: crate::app::lifecycle::Opening {
+                project_detached: false,
                 cascade: None,
                 fullscreen: false,
                 terminal: false,

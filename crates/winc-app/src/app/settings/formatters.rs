@@ -546,6 +546,7 @@ impl App {
             | Setting::GitLogPlacement
             | Setting::GitPullMode
             | Setting::StartupView
+            | Setting::ProjectOpenMode
             | Setting::AiProtocol
             | Setting::AiCommitPrompt
             | Setting::DropFolder
@@ -581,6 +582,7 @@ impl App {
                     Setting::GitOpenWorktree => MenuTarget::OpenWorktree,
                     Setting::GitPullMode => MenuTarget::PullMode,
                     Setting::StartupView => MenuTarget::StartupView,
+                    Setting::ProjectOpenMode => MenuTarget::ProjectOpenMode,
                     Setting::AiProtocol => MenuTarget::AiProtocol,
                     Setting::GitLogPlacement => MenuTarget::LogPlacement,
                     Setting::DropFolder => MenuTarget::DropFolder,

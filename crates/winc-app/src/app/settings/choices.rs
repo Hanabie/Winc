@@ -141,6 +141,24 @@ impl App {
     }
 
     /// 设置启动且无可恢复的内容时打开的页面。
+    pub(in crate::app) fn project_open_mode(&self) -> usize {
+        match self.config.open_folder_in_new_window {
+            None => 0,
+            Some(true) => 1,
+            Some(false) => 2,
+        }
+    }
+
+    pub(in crate::app) fn set_project_open_mode(&mut self, index: usize) {
+        self.config.open_folder_in_new_window = match index {
+            1 => Some(true),
+            2 => Some(false),
+            _ => None,
+        };
+        self.save_config();
+        self.request_redraw();
+    }
+
     pub(in crate::app) fn set_startup_view(&mut self, choice: winc_config::StartupView) {
         self.config.startup_view = Some(choice);
         self.save_config();

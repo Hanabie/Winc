@@ -204,6 +204,7 @@ impl App {
                 winc_config::WorktreeOpen::ALL.get(i)
                     == Some(&self.config.git_open_worktree.unwrap_or_default())
             }
+            MenuCommand::ProjectOpenMode(i) => i == self.project_open_mode(),
             MenuCommand::StartupView(i) => {
                 winc_config::StartupView::ALL.get(i) == Some(&self.startup_view())
             }

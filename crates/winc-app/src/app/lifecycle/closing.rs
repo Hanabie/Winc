@@ -17,6 +17,8 @@ pub enum CloseRequest {
     Quit,
     /// 关闭窗口而不退出应用（macOS）：关闭所有标签和目录，隐藏窗口。
     CloseWindow,
+    /// 校验项目关闭，成功后由窗口容器统一处理。
+    Project(bool),
     /// 切换到另一个目录：关闭所有标签，再打开该目录。
     Switch(PathBuf),
     /// 关闭目录，回到开始页。
@@ -172,7 +174,12 @@ impl App {
     /// 相同，关闭最后一个窗口就是退出。还有别的窗口时只关闭当前窗口。开着目录的窗口与退出一样不逐个询问，未保存的内容写入备份；没开目录的窗口逐个
     /// 询问。窗口关闭后其中的终端随之结束，有程序在运行时先确认；macOS 上终端继续运行，不确认。
     fn close_window_confirmed(&mut self) {
-        if self.link.shared.others() {
+        if self.project_tabs.visible()
+            && (self.link.shared.others() || !self.last_window_quits())
+            && let Some(key) = self.link.key
+        {
+            self.request_project(crate::winc::ProjectRequest::CloseWindow(key));
+        } else if self.link.shared.others() {
             if !self.confirm_terminal_quit(CloseRequest::CloseWindow) {
                 self.request_close(CloseRequest::CloseWindow);
             }
@@ -180,6 +187,33 @@ impl App {
             self.request_quit();
         } else {
             self.request_close(CloseRequest::CloseWindow);
+        }
+    }
+
+    pub(crate) fn request_project_close(&mut self, window: bool) {
+        self.cancel_lsp_rename();
+        let request = CloseRequest::Project(window);
+        if !self.confirm_terminal_quit(request.clone()) {
+            self.request_close(request);
+        }
+    }
+
+    pub(crate) fn take_project_close_approval(&mut self) -> bool {
+        std::mem::take(&mut self.closing.project_approved)
+    }
+
+    pub(crate) fn finish_group_close(&mut self) {
+        self.close_window_now();
+    }
+
+    pub(crate) fn finish_project_close(&mut self, window: bool) {
+        if window {
+            self.close_window_now();
+        } else {
+            self.remember_session();
+            self.close_all_terminal_tabs();
+            self.remove_all_tabs();
+            self.leave_lsp();
         }
     }
 
@@ -208,6 +242,12 @@ impl App {
 
     /// 关闭目录（项目名菜单中的「关闭目录」）：先记录它的现场，再关闭所有标签和终端，回到开始页。
     pub(in crate::app) fn close_folder(&mut self) {
+        if self.project_tabs.visible()
+            && let Some(key) = self.link.key
+        {
+            self.request_project(crate::winc::ProjectRequest::Close(key));
+            return;
+        }
         if self.editor.workspace.is_none() {
             return;
         }
@@ -242,7 +282,7 @@ impl App {
         // 已备份的文档在下次启动或再次打开原目录时恢复。没有打开目录的窗口单独关闭时逐个询问。
         let backed_up = match request {
             CloseRequest::Quit => self.back_up_for_quit(),
-            CloseRequest::CloseWindow | CloseRequest::Switch(_)
+            CloseRequest::CloseWindow | CloseRequest::Project(true) | CloseRequest::Switch(_)
                 if self.editor.workspace.is_some() =>
             {
                 self.back_up_for_quit()
@@ -265,7 +305,8 @@ impl App {
                 CloseRequest::Quit
                 | CloseRequest::CloseWindow
                 | CloseRequest::Switch(_)
-                | CloseRequest::CloseFolder => true,
+                | CloseRequest::CloseFolder
+                | CloseRequest::Project(_) => true,
             })
             .map(|d| d.id)
             .collect();
@@ -460,6 +501,7 @@ impl App {
                 self.closing.quit_requested = true;
             }
             CloseRequest::CloseWindow => self.close_window_now(),
+            CloseRequest::Project(_) => self.closing.project_approved = true,
             CloseRequest::Switch(folder) => {
                 self.stage_closed_workspace();
                 self.remove_all_tabs();
@@ -704,6 +746,7 @@ pub struct Closing {
     pub(crate) confirming: Option<CloseRequest>,
     /// 退出前的处理均已完成；当前一轮事件处理结束后退出。
     pub(crate) quit_requested: bool,
+    project_approved: bool,
 }
 
 #[cfg(test)]

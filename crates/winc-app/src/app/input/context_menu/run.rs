@@ -277,6 +277,11 @@ impl App {
                     }
                 }
                 MenuCommand::CloseFolder | MenuCommand::CloseProject => self.close_folder(),
+                MenuCommand::ProjectTab(3) => {
+                    if let Some(key) = self.link.key {
+                        self.request_project(crate::winc::ProjectRequest::Merge(key));
+                    }
+                }
                 _ => {}
             },
             MenuTarget::AddLanguage(task) => {
@@ -393,6 +398,24 @@ impl App {
                     && let Some(&choice) = winc_config::LogPlacement::ALL.get(i)
                 {
                     self.set_log_placement(choice);
+                }
+            }
+            MenuTarget::ProjectTab(key) => {
+                use crate::winc::ProjectRequest;
+                let request = match command {
+                    MenuCommand::ProjectTab(0) => ProjectRequest::Close(key),
+                    MenuCommand::ProjectTab(1) => ProjectRequest::CloseOthers(key),
+                    MenuCommand::ProjectTab(2) => ProjectRequest::Detach(key),
+                    MenuCommand::ProjectTab(3) => {
+                        ProjectRequest::Merge(self.link.key.unwrap_or(key))
+                    }
+                    _ => return,
+                };
+                self.request_project(request);
+            }
+            MenuTarget::ProjectOpenMode => {
+                if let MenuCommand::ProjectOpenMode(i) = command {
+                    self.set_project_open_mode(i);
                 }
             }
             MenuTarget::StartupView => {

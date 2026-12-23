@@ -202,7 +202,11 @@ impl ApplicationHandler<UserEvent> for App {
         window.set_ime_allowed(true);
         #[cfg(target_os = "macos")]
         {
-            let proxy = self.link.proxy.clone();
+            let proxy = self
+                .link
+                .proxy
+                .as_ref()
+                .map(|p| p.system_window(window.id()));
             self.link.traffic_lights = crate::macos::TrafficLights::new(
                 &window,
                 // 这三个按钮在卡片顶部的顶栏里垂直居中：顶栏上方有 `ISLAND_MARGIN` 的留白，
@@ -227,12 +231,15 @@ impl ApplicationHandler<UserEvent> for App {
         self.install_system_hooks();
         // 启动时恢复的目录在事件循环创建之前打开，此时才能开始监视、读取运行配置和恢复终端、
         // 辅助栏、侧栏。
-        self.watch_folder();
-        self.watch_extra_folders();
-        self.load_run_configs_for_window();
-        self.restore_terminal_for_window();
-        self.restore_aux_for_window();
-        self.restore_sidebar_for_window();
+        if !self.opening.project_detached {
+            self.watch_folder();
+            self.watch_extra_folders();
+            self.load_run_configs_for_window();
+            self.restore_terminal_for_window();
+            self.restore_aux_for_window();
+            self.restore_sidebar_for_window();
+        }
+        self.opening.project_detached = false;
 
         // 开启「保存时格式化」时，启动后在后台预先读取用户 shell 的环境，避免第一次 `⌘S` 时等待；
         // 读取耗时取决于用户 shell 初始化脚本的速度。测量时不读取，避免干扰启动测量。
@@ -359,6 +366,7 @@ impl ApplicationHandler<UserEvent> for App {
                 // 先摆放窗口控制按钮，布局按其本次的位置计算。
                 self.place_traffic_lights();
                 self.relayout();
+                self.reveal_project_tab();
                 self.clamp_scroll();
                 // 缩放时窗口大小每改变一帧，winit 同步发出该事件，新的窗口大小随这一帧的 Core
                 // Animation 事务提交。在此同步绘制，新画面在同一事务中提交；只标记待重绘则绘制推迟
@@ -451,7 +459,11 @@ impl ApplicationHandler<UserEvent> for App {
             | WindowEvent::MouseWheel { .. }
                 if self.touch_blocks_mouse() => {}
             // 窗口在光标所在位置被其他窗口遮挡时不响应移动，悬停状态按光标离开处理。
-            WindowEvent::CursorMoved { .. } if !self.under_cursor() => self.cursor_left(),
+            WindowEvent::CursorMoved { .. }
+                if !self.project_tabs.dragging() && !self.under_cursor() =>
+            {
+                self.cursor_left()
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 self.frame.frame_log.pointer_moved();
                 self.pointer.cursor_inside = true;
@@ -679,7 +691,6 @@ impl App {
             UserEvent::OpenFolderIn(path, new_window, never_ask) => {
                 self.open_folder_in(&path, new_window, never_ask);
             }
-            UserEvent::AttachFolder(path) => self.add_folder(&path),
             UserEvent::Pasted(done, failure, copying) => {
                 self.copy_finished(&copying);
                 self.pasted_into_tree(done, failure);

@@ -233,6 +233,10 @@ fn sample() -> State {
             ..Session::default()
         }),
         others: vec![PathBuf::from("/b")],
+        project_windows: vec![ProjectWindow {
+            projects: vec![PathBuf::from("/b"), PathBuf::from("/a/项目")],
+            active: 1,
+        }],
         commit_tree: true,
         commit_sort: "status".into(),
         commit_all_repositories: Some(true),

@@ -22,6 +22,7 @@ mod install;
 pub(super) mod notice;
 pub(super) mod one_off;
 pub(in crate::app) mod placement;
+pub(super) mod project_tabs;
 mod shell_command;
 pub(super) mod startup;
 pub(super) mod title_bar;
@@ -87,6 +88,8 @@ impl TextMetrics {
 
 /// 创建窗口或切到前台时使用一次的参数：位置、是否全屏、激活令牌和等着合成器发来的令牌。
 pub(crate) struct Opening {
+    /// 拆出的项目已经启动后台服务、恢复会话，无需在新窗口中重复初始化。
+    pub(crate) project_detached: bool,
     /// 新窗口的位置（外框左上角，物理像素）与来源窗口的缩放比例；新窗口相对来源窗口向右下错开。
     ///
     /// 创建窗口时按当前显示器校验后使用一次，见 `App::cascade_from`。

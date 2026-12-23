@@ -11,6 +11,8 @@ use super::{Winc, WindowKey};
 pub(super) struct Quitting {
     asking: Option<Asking>,
     rest: Vec<WindowKey>,
+    selected: Vec<WindowKey>,
+    active: Option<WindowKey>,
     /// 已同意退出的各窗口同意时会丢失的修改（[`App::unsaved_on_quit`]）。
     ///
     /// 别的窗口还在询问时，已同意退出的窗口仍可编辑；全部同意后与当时比较，又有修改的窗口
@@ -38,17 +40,14 @@ impl Winc {
             return !self.shared.lsp.borrow().running();
         }
         if self.quitting.is_none() {
-            if !self
-                .windows
-                .iter()
-                .any(|slot| slot.app.closing.quit_requested)
-            {
+            if !self.projects().any(|slot| slot.app.closing.quit_requested) {
                 return false;
             }
             // 当前窗口最后退：下次启动打开的是它的目录（`State::last`）。从末尾往前问，当前窗口
             // 排在最前。
             let active = self.active_key();
-            let mut rest: Vec<WindowKey> = (self.windows.iter())
+            let mut rest: Vec<WindowKey> = self
+                .projects()
                 .filter(|slot| !slot.app.closing.quit_requested)
                 .map(|slot| slot.key)
                 .collect();
@@ -57,6 +56,8 @@ impl Winc {
             self.quitting = Some(Quitting {
                 asking,
                 rest,
+                selected: self.windows.iter().map(|slot| slot.key).collect(),
+                active,
                 agreed,
             });
         }
@@ -64,14 +65,19 @@ impl Winc {
             let Some(quitting) = &mut self.quitting else {
                 return false;
             };
-            for slot in &self.windows {
+            for slot in self.windows.iter().flat_map(super::Slot::projects) {
                 let known = quitting.agreed.iter().any(|(key, _)| *key == slot.key);
                 if slot.app.closing.quit_requested && !known {
                     (quitting.agreed).push((slot.key, slot.app.unsaved_on_quit()));
                 }
             }
             if let Some(asking) = quitting.asking {
-                let Some(app) = self.windows.iter().find(|s| s.key == asking.key) else {
+                let Some(app) = self
+                    .windows
+                    .iter()
+                    .flat_map(super::Slot::projects)
+                    .find(|s| s.key == asking.key)
+                else {
                     quitting.asking = None;
                     continue;
                 };
@@ -94,10 +100,15 @@ impl Winc {
             let Some(key) = quitting.rest.pop() else {
                 // 同意之后又有修改的窗口：撤回它的同意，重新询问。
                 let edited = quitting.agreed.iter().position(|(key, unsaved)| {
-                    let slot = self.windows.iter().find(|slot| slot.key == *key);
+                    let slot = self
+                        .windows
+                        .iter()
+                        .flat_map(super::Slot::projects)
+                        .find(|slot| slot.key == *key);
                     slot.is_some_and(|slot| slot.app.unsaved_on_quit() != *unsaved)
                 });
                 let Some(edited) = edited else {
+                    self.restore_quit_selection();
                     if let Some(slot) = self.windows.first_mut() {
                         slot.app.stop_all_lsp();
                     }
@@ -108,8 +119,8 @@ impl Winc {
                     return !running;
                 };
                 let (key, _) = quitting.agreed.remove(edited);
-                if let Some(slot) = self.windows.iter_mut().find(|slot| slot.key == key) {
-                    slot.app.closing.quit_requested = false;
+                if let Some(app) = self.by_key(key) {
+                    app.closing.quit_requested = false;
                 }
                 self.ask_to_quit(key);
                 continue;
@@ -139,6 +150,9 @@ impl Winc {
         let active = self.active_key();
         self.windows.sort_by_key(|slot| Some(slot.key) == active);
         for slot in &mut self.windows {
+            for project in &mut slot.background {
+                project.app.prepare_exit();
+            }
             slot.app.prepare_exit();
         }
         // 各窗口提交的现场先写完：进程结束前文件里是全的，下面的写入也排在它们之后。
@@ -151,6 +165,7 @@ impl Winc {
     /// 该窗口正在进行其他询问（例如关闭标签时的保存确认）时，退出请求不会打断该询问，
     /// 记为推迟。
     fn ask_to_quit(&mut self, key: WindowKey) {
+        self.focus_project(key);
         let deferred = self.by_key(key).is_some_and(|app| {
             app.request_quit();
             !app.closing.quit_requested && app.closing_pending() && !app.quit_pending()
@@ -162,14 +177,30 @@ impl Winc {
 
     /// 终止退出流程：已经同意退出的窗口保持打开，标签不关闭，备份继续写入。
     fn cancel_quit(&mut self) {
+        self.restore_quit_selection();
         self.quitting = None;
         // 为重新启动、完成更新而发起的退出（`relaunch::request`、`updates::restart`）被取消后，
         // 之后的退出不再重新启动，也不再启动新版本。
         crate::relaunch::cancel();
         #[cfg(not(target_os = "macos"))]
         crate::updates::cancel_restart();
-        for slot in &mut self.windows {
+        for slot in self.projects_mut() {
             slot.app.closing.quit_requested = false;
+        }
+    }
+
+    fn restore_quit_selection(&mut self) {
+        let Some(quitting) = &self.quitting else {
+            return;
+        };
+        let active = quitting.active;
+        for slot in &mut self.windows {
+            if let Some(key) = quitting.selected.iter().find(|key| slot.contains(**key)) {
+                slot.select(*key);
+            }
+        }
+        if let Some(key) = active {
+            self.activate(key);
         }
     }
 
@@ -191,7 +222,9 @@ impl Winc {
             .filter(|slot| reopen && Some(slot.key) != active)
             .filter_map(|slot| slot.app.session_key())
             .collect();
+        let groups = self.saved_project_groups(reopen);
         let (_, result) = State::update(&path, &State::default(), |state| {
+            state.project_windows = groups;
             state.others = others;
             state.standalone = standalone;
         });

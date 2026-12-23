@@ -275,6 +275,17 @@ impl App {
             MenuTarget::VimKey(_) => [true, false]
                 .map(|vim| MenuEntry::Item(MenuCommand::VimKeyOwner(vim), true))
                 .to_vec(),
+            MenuTarget::ProjectTab(_) => (0..4)
+                .map(|i| {
+                    MenuEntry::Item(
+                        MenuCommand::ProjectTab(i),
+                        i != 3 || self.link.shared.others(),
+                    )
+                })
+                .collect(),
+            MenuTarget::ProjectOpenMode => (0..3)
+                .map(|i| MenuEntry::Item(MenuCommand::ProjectOpenMode(i), true))
+                .collect(),
             MenuTarget::OpenWorktree => open_worktree_menu(),
             // 终端模块关闭时没有「新建终端」。
             MenuTarget::StartupView => (winc_config::StartupView::ALL.iter().enumerate())
@@ -356,6 +367,10 @@ impl App {
                     self.editor.root().is_some_and(winc_backend::is_remote),
                 ));
                 self.add_folder_entries(&mut menu);
+                if self.link.shared.others() && root.is_some() {
+                    menu.push(MenuEntry::Separator);
+                    menu.push(MenuEntry::Item(MenuCommand::ProjectTab(3), true));
+                }
                 menu
             }
             MenuTarget::Recent(path, folder) => {
@@ -1083,6 +1098,7 @@ impl App {
                 | MenuTarget::VimKey(_)
                 | MenuTarget::OpenWorktree
                 | MenuTarget::PullMode
+                | MenuTarget::ProjectOpenMode
                 | MenuTarget::StartupView
                 | MenuTarget::AiProtocol
                 | MenuTarget::Proxy
@@ -1119,6 +1135,7 @@ impl App {
             MenuTarget::OpenWorktree => Some(Setting::GitOpenWorktree),
             MenuTarget::PullMode => Some(Setting::GitPullMode),
             MenuTarget::StartupView => Some(Setting::StartupView),
+            MenuTarget::ProjectOpenMode => Some(Setting::ProjectOpenMode),
             MenuTarget::AiProtocol => Some(Setting::AiProtocol),
             MenuTarget::Proxy => Some(Setting::Proxy),
             MenuTarget::LogPlacement => Some(Setting::GitLogPlacement),
