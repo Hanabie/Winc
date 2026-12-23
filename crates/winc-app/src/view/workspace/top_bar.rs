@@ -20,16 +20,48 @@ pub(in crate::view) fn draw_project_tabs(app: &App, frame: &mut Frame<'_>) {
     let (tabs, plus, view) = app.project_tab_geometry();
     let (x, y) = app.project_tab_pointer();
     let p = &*app.palette;
-    frame.rect_clipped(bar, RADIUS_TAB, p.editor_bg, bar);
+    frame.rect_clipped(bar, 0.0, p.sidebar_bg, bar);
+    frame.rect(
+        Rect::new(bar.x, bar.bottom() - 1.0, bar.w, 1.0),
+        p.separator,
+    );
     let mut lifted = None;
-    for ((key, tab), (_, name)) in tabs.zip(&app.project_tabs.labels) {
+    let labels = &app.project_tabs.labels;
+    let tabs: Vec<_> = tabs.collect();
+    for (idx, ((key, tab), (_, name))) in tabs.iter().copied().zip(labels).enumerate() {
         let active = Some(key) == app.link.key;
         let hover = app.cursor_inside() && tab.intersect(view).contains(x, y);
         let close = App::project_tab_close_rect(tab);
         if app.project_tabs.lifted() == Some(key) {
             lifted = Some((tab, name));
         }
-        draw_tab_fill(frame, p, tab, active, hover, view);
+        if active {
+            frame.rect_clipped(tab, RADIUS_TAB, p.editor_bg, view);
+            let indicator = Rect::new(
+                tab.x + 8.0,
+                tab.bottom() - 2.0,
+                (tab.w - 16.0).max(0.0),
+                2.0,
+            );
+            frame.rect_clipped(indicator, 1.0, p.accent, view);
+        } else {
+            if hover {
+                frame.rect_clipped(tab, RADIUS_TAB, p.hover, view);
+            }
+            let next_active = tabs
+                .get(idx + 1)
+                .is_some_and(|(next_key, _)| Some(*next_key) == app.link.key);
+            if idx + 1 < tabs.len() && !next_active && !hover {
+                let div_x = tab.right() + (TAB_GAP - 1.0) * 0.5;
+                let div_y = tab.y + (tab.h - TAB_DIVIDER) * 0.5;
+                frame.rect_clipped(
+                    Rect::new(div_x, div_y, 1.0, TAB_DIVIDER),
+                    0.0,
+                    p.separator,
+                    view,
+                );
+            }
+        }
         if tab.w > 36.0 {
             let mark = name
                 .chars()
@@ -38,20 +70,34 @@ pub(in crate::view) fn draw_project_tabs(app: &App, frame: &mut Frame<'_>) {
                 .to_uppercase()
                 .to_string();
             let badge = Rect::new(tab.x + 5.0, tab.y + 4.0, 19.0, tab.h - 8.0);
-            frame.rect_clipped(badge, RADIUS_TAB, p.hover, tab.intersect(view));
+            frame.rect_clipped(
+                badge,
+                RADIUS_TAB,
+                if active { p.accent } else { p.hover },
+                tab.intersect(view),
+            );
             ui_text(
                 frame,
                 app,
                 badge.x + 4.0,
                 badge,
                 &mark,
-                p.accent,
+                if active {
+                    p.text_on_accent
+                } else {
+                    p.text_muted
+                },
                 badge.intersect(view),
             );
+            let text_right = if active || hover {
+                close.x - 2.0
+            } else {
+                tab.right() - 6.0
+            };
             let text = Rect::new(
                 badge.right() + 5.0,
                 tab.y,
-                (close.x - badge.right() - 7.0).max(0.0),
+                (text_right - badge.right() - 5.0).max(0.0),
                 tab.h,
             );
             ui_text(
@@ -64,13 +110,15 @@ pub(in crate::view) fn draw_project_tabs(app: &App, frame: &mut Frame<'_>) {
                 text.intersect(view),
             );
         }
-        draw_tab_close(
-            frame,
-            p,
-            close,
-            hover && close.contains(x, y),
-            tab.intersect(view),
-        );
+        if active || hover {
+            draw_tab_close(
+                frame,
+                p,
+                close,
+                hover && close.contains(x, y),
+                tab.intersect(view),
+            );
+        }
     }
     draw_button(
         frame,

@@ -133,7 +133,7 @@ impl App {
         );
         let view = Rect::new(start, plus.y, (plus.x - TAB_GAP - start).max(0.0), BUTTON);
         let count = self.project_tabs.labels.len().max(1) as f32;
-        let width = (view.w / count - TAB_GAP).clamp(88.0, 200.0);
+        let width = (view.w / count - TAB_GAP).clamp(110.0, 220.0);
         let max_scroll = (count * (width + TAB_GAP) - TAB_GAP - view.w).max(0.0);
         (view, plus, width, max_scroll)
     }
